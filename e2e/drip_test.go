@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -174,6 +175,12 @@ func TestKeysAndEventsAreChecked(t *testing.T) {
 		if got.status != http.StatusBadRequest {
 			t.Errorf("%s: %d %s, want 400", name, got.status, got.body)
 		}
+	}
+	// The SDK says a refusal is final, so a caller stops sending that event.
+	_, err := s.events.Send(t.Context(), signup("p", "a@b.test", "", 48*time.Hour))
+	refused, ok := errors.AsType[*pochta.Error](err)
+	if !ok || refused.Status != http.StatusBadRequest {
+		t.Fatalf("SDK error for a refused event: %#v", err)
 	}
 	expect(t, "people after refused events", read[status](s, "/v1/status").People, 0)
 }

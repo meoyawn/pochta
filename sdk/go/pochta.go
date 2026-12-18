@@ -10,7 +10,8 @@
 //		Person: pochta.Person{ID: user.ID, Email: user.Email, FirstName: user.FirstName},
 //	})
 //
-// An event is kept once by its ID, so a caller retries an error by sending the same event again.
+// An event is kept once by its ID, so a caller retries an error by sending the same event again, except an *Error:
+// the server refused that event, and it will refuse it again.
 package pochta
 
 import (
@@ -61,6 +62,21 @@ type Result struct {
 	Started, Exited []string
 }
 
+// Error is the server's refusal of an event: a bad key, or an event it cannot take. Sending it again changes
+// nothing.
+type Error struct {
+	// Status is the HTTP status, such as 400 or 401.
+	Status  int
+	Message string
+}
+
+func (e *Error) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("pochta: %d %s", e.Status, http.StatusText(e.Status))
+	}
+	return fmt.Sprintf("pochta: %d %s: %s", e.Status, http.StatusText(e.Status), e.Message)
+}
+
 // Client sends events with a key.
 type Client struct {
 	events *url.URL
@@ -75,21 +91,7 @@ func New(server *url.URL, key string) *Client {
 
 // Send sends one event.
 func (c *Client) Send(ctx context.Context, event Event) (Result, error) {
-	wire := openapi.Event{
-		Id: event.ID, Type: event.Type,
-		Person: openapi.Person{Id: event.Person.ID, Email: event.Person.Email},
-	}
-	if event.Person.FirstName != "" {
-		wire.Person.FirstName = &event.Person.FirstName
-	}
-	if !event.Time.IsZero() {
-		at := event.Time.UTC().Format(time.RFC3339Nano)
-		wire.Time = &at
-	}
-	if event.Data != nil {
-		wire.Data = &event.Data
-	}
-	body, err := json.Marshal(wire)
+	body, err := json.Marshal(toWire(event))
 	if err != nil {
 		return Result{}, err
 	}
@@ -108,11 +110,13 @@ func (c *Client) Send(ctx context.Context, event Event) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError &&
+		response.StatusCode != http.StatusTooManyRequests {
 		var problem openapi.Problem
-		if json.Unmarshal(answer, &problem) == nil && problem.Message != "" {
-			return Result{}, fmt.Errorf("pochta: %s: %s", response.Status, problem.Message)
-		}
+		_ = json.Unmarshal(answer, &problem)
+		return Result{}, &Error{Status: response.StatusCode, Message: problem.Message}
+	}
+	if response.StatusCode != http.StatusOK {
 		return Result{}, fmt.Errorf("pochta: %s", response.Status)
 	}
 	var result openapi.EventResult
@@ -120,4 +124,22 @@ func (c *Client) Send(ctx context.Context, event Event) (Result, error) {
 		return Result{}, fmt.Errorf("pochta: %w", err)
 	}
 	return Result{Duplicate: result.Duplicate, Started: result.Started, Exited: result.Exited}, nil
+}
+
+func toWire(event Event) openapi.Event {
+	wire := openapi.Event{
+		Id: event.ID, Type: event.Type,
+		Person: openapi.Person{Id: event.Person.ID, Email: event.Person.Email},
+	}
+	if event.Person.FirstName != "" {
+		wire.Person.FirstName = &event.Person.FirstName
+	}
+	if !event.Time.IsZero() {
+		at := event.Time.UTC().Format(time.RFC3339Nano)
+		wire.Time = &at
+	}
+	if event.Data != nil {
+		wire.Data = &event.Data
+	}
+	return wire
 }
