@@ -21,7 +21,7 @@ const (
 	idLength      = 200
 	nameLength    = 100
 	addressLength = 254
-	noteLength    = 500
+	noteLength    = 2000
 	dataLength    = 16 << 10
 	lineLength    = 1 << 20
 	lineStart     = 64 << 10
@@ -134,7 +134,7 @@ func checkSuppression(scope, value, reason, note string, at time.Time) (store.Su
 		return suppression, fmt.Errorf("reason must match %s", reasonPattern)
 	}
 	if !printable(note, noteLength) {
-		return suppression, errors.New("note must be at most 500 printable characters")
+		return suppression, errors.New("note must be at most 2000 printable characters")
 	}
 	return suppression, nil
 }

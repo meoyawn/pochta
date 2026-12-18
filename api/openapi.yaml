@@ -448,7 +448,7 @@ components:
           pattern: "^[a-z0-9][a-z0-9._-]{0,39}$"
         note:
           type: string
-          maxLength: 500
+          maxLength: 2000
     ImportedContact:
       type: object
       required: [email]
