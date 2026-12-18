@@ -1,0 +1,19 @@
+{
+  "product": "Product",
+  "footer": "Unsubscribe: {{.UnsubscribeURL}}",
+  "senders": {
+    "ada": { "from": "Ada from Product <hello@product.example>", "reply_to": "hello@product.example" }
+  },
+  "daily_caps": { "product.example": 25 },
+  "sequences": [
+    {
+      "name": "welcome",
+      "trigger": "signup.completed",
+      "exit": ["subscription.started"],
+      "steps": [
+        { "name": "hello", "delay": "1h", "sender": "ada", "subject": "Your Product account", "text_file": "welcome.txt" }
+      ]
+    }
+  ],
+  "ses": { "region": "eu-central-1" }
+}

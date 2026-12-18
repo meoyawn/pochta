@@ -1,0 +1,5 @@
+{{if .FirstName}}Hi {{.FirstName}},{{else}}Hi,{{end}}
+
+I'm Ada, who makes Product. Thanks for signing up. What are you hoping it does for you? Reply and tell me.
+
+Ada

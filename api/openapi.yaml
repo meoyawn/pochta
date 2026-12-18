@@ -1,0 +1,521 @@
+openapi: 3.2.0
+info:
+  title: pochta
+  version: 1.0.0
+  description: >-
+    Drip email for one product, sent through Amazon SES. The product's backend tells pochta what
+    people did (`/v1/events`); the sequences in pochta's config decide what to send them and when.
+    Whoever runs it reads what was sent and scheduled, and manages suppressions, with the `pochta`
+    command line or its status page (`/v1/status`, `/v1/sends`, `/v1/scheduled`, `/v1/suppressions`).
+
+
+    One installation is one product. Two keys, both from the environment: `POCHTA_EVENTS_KEY` may
+    only send events, `POCHTA_ADMIN_KEY` may do everything. Every address is compared in lower case.
+tags:
+  - name: events
+    description: What the product's backend calls, with either key.
+  - name: admin
+    description: What the command line and the status page call, with the admin key.
+paths:
+  /v1/events:
+    post:
+      operationId: sendEvent
+      tags: [events]
+      summary: Something a person did
+      description: >-
+        Starts every sequence the event triggers and ends every sequence it exits, for its person.
+        An event is kept once by its ID: sending it again changes nothing, so a backend may retry
+        freely. A person is in a sequence at most once, ever, and an event of one of a sequence's exit
+        types, sent before its trigger, keeps the person out of it.
+      security:
+        - key: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Event"
+      responses:
+        "200":
+          description: Taken, or taken before.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResult"
+        "400":
+          $ref: "#/components/responses/Refused"
+        "401":
+          $ref: "#/components/responses/Refused"
+  /v1/status:
+    get:
+      operationId: status
+      tags: [admin]
+      summary: What pochta holds, and today's sends against each domain's cap
+      security:
+        - key: []
+      responses:
+        "200":
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+  /v1/sends:
+    get:
+      operationId: sends
+      tags: [admin]
+      summary: Emails sent, newest first, its own and imported
+      security:
+        - key: []
+      parameters:
+        - name: recipient
+          in: query
+          description: Only those sent to this address.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Sends.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Send"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+  /v1/scheduled:
+    get:
+      operationId: scheduled
+      tags: [admin]
+      summary: Steps waiting to be sent, soonest first
+      security:
+        - key: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Scheduled steps.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Scheduled"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+  /v1/suppressions:
+    get:
+      operationId: suppressions
+      tags: [admin]
+      summary: Addresses and domains pochta never sends to, newest first
+      security:
+        - key: []
+      parameters:
+        - name: address
+          in: query
+          description: Only what blocks this address, by itself or by its domain.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Suppressions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Suppression"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+    post:
+      operationId: suppress
+      tags: [admin]
+      summary: Never send to an address or a domain again
+      description: >-
+        Ends every sequence of the people it blocks. Suppressing what is suppressed already keeps
+        the first reason.
+      security:
+        - key: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SuppressionInput"
+      responses:
+        "204":
+          description: Suppressed.
+        "400":
+          $ref: "#/components/responses/Refused"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+    delete:
+      operationId: unsuppress
+      tags: [admin]
+      summary: Let an address or a domain be sent to again
+      description: Ended sequences stay ended; only what starts later sends.
+      security:
+        - key: []
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/Scope"
+        - name: value
+          in: query
+          required: true
+          description: The address or the domain.
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No longer suppressed, or never was.
+        "400":
+          $ref: "#/components/responses/Refused"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+  /v1/import/{kind}:
+    post:
+      operationId: importRecords
+      tags: [admin]
+      summary: Records from another tool, one JSON object a line
+      description: >-
+        The body is JSON Lines of one kind: `contacts` (ImportedContact), `sends` (ImportedSend),
+        `suppressions` (ImportedSuppression) or `links` (ImportedLink). Every line is checked before
+        any is kept, and a record pochta holds already is left as it is, so importing a file twice
+        changes nothing. Unknown fields are ignored.
+      security:
+        - key: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [contacts, sends, suppressions, links]
+      requestBody:
+        required: true
+        content:
+          application/jsonl:
+            schema:
+              type: string
+      responses:
+        "200":
+          description: Imported.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+        "400":
+          $ref: "#/components/responses/Refused"
+        "401":
+          $ref: "#/components/responses/Refused"
+        "403":
+          $ref: "#/components/responses/Refused"
+        "413":
+          $ref: "#/components/responses/Refused"
+  /healthz:
+    get:
+      operationId: health
+      summary: The server answers and its database opens
+      responses:
+        "200":
+          description: Healthy.
+components:
+  securitySchemes:
+    key:
+      type: http
+      scheme: bearer
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: How many to return, 1 to 1000. 100 when not given.
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 1000
+  responses:
+    Refused:
+      description: Refused, with the reason.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Problem:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    Person:
+      type: object
+      description: Who did it, as the product knows them.
+      required: [id, email]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The product's own ID of the person. Their email may change; this may not.
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        first_name:
+          type: string
+          maxLength: 100
+          description: What a greeting calls them. Empty keeps the name an earlier event gave.
+    Event:
+      type: object
+      required: [id, type, person]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The event's own ID. Sending an ID again changes nothing.
+        type:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
+          description: What happened, such as `signup.completed`, as the config's sequences name it.
+        time:
+          type: string
+          format: date-time
+          description: When it happened, at most an hour ahead. The time it arrives when not given.
+        person:
+          $ref: "#/components/schemas/Person"
+        data:
+          type: object
+          additionalProperties: true
+          description: Anything else a template may print, as `.Data`. At most 16 KiB as JSON.
+    EventResult:
+      type: object
+      required: [duplicate, started, exited]
+      properties:
+        duplicate:
+          type: boolean
+          description: An event of this ID was taken before, and nothing changed.
+        started:
+          type: array
+          items:
+            type: string
+          description: The sequences the person entered.
+        exited:
+          type: array
+          items:
+            type: string
+          description: The sequences the person left.
+    DomainToday:
+      type: object
+      required: [domain, sent, cap]
+      properties:
+        domain:
+          type: string
+        sent:
+          type: integer
+          format: int32
+          description: Sent since midnight UTC.
+        cap:
+          type: integer
+          format: int32
+          description: The most it sends in a UTC day; 0 is no cap.
+    Status:
+      type: object
+      required: [people, active, scheduled, sent, imported_sends, suppressions, links, contacts, today]
+      properties:
+        people:
+          type: integer
+          format: int32
+        active:
+          type: integer
+          format: int32
+          description: People in a sequence that has steps left.
+        scheduled:
+          type: integer
+          format: int32
+        sent:
+          type: integer
+          format: int32
+          description: Emails pochta sent itself.
+        imported_sends:
+          type: integer
+          format: int32
+        suppressions:
+          type: integer
+          format: int32
+        links:
+          type: integer
+          format: int32
+          description: Unsubscribe links, its own and imported.
+        contacts:
+          type: integer
+          format: int32
+          description: Imported contacts.
+        today:
+          type: array
+          items:
+            $ref: "#/components/schemas/DomainToday"
+    Send:
+      type: object
+      required: [recipient, sender, subject, label, sent_at, origin, outcome]
+      properties:
+        recipient:
+          type: string
+        sender:
+          type: string
+        subject:
+          type: string
+        label:
+          type: string
+          description: "`sequence/step` for its own, the imported label for others."
+        sent_at:
+          type: string
+          format: date-time
+        origin:
+          type: string
+          enum: [pochta, import]
+        outcome:
+          type: string
+          description: "`sent` for its own; for imported ones, what the import said."
+        provider_id:
+          type: string
+          description: SES's message ID.
+    Scheduled:
+      type: object
+      required: [sequence, step, recipient, due_at]
+      properties:
+        sequence:
+          type: string
+        step:
+          type: string
+        recipient:
+          type: string
+        due_at:
+          type: string
+          format: date-time
+    Scope:
+      type: string
+      enum: [address, domain]
+    Suppression:
+      type: object
+      required: [scope, value, reason, at]
+      properties:
+        scope:
+          $ref: "#/components/schemas/Scope"
+        value:
+          type: string
+        reason:
+          type: string
+          description: unsubscribe, bounce or complaint (from SES's account suppression list), or what an import or a person gave.
+        note:
+          type: string
+        at:
+          type: string
+          format: date-time
+    SuppressionInput:
+      type: object
+      required: [scope, value, reason]
+      properties:
+        scope:
+          $ref: "#/components/schemas/Scope"
+        value:
+          type: string
+          minLength: 1
+          maxLength: 254
+        reason:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9._-]{0,39}$"
+        note:
+          type: string
+          maxLength: 500
+    ImportedContact:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        first_name:
+          type: string
+        source:
+          type: string
+    ImportedSend:
+      type: object
+      required: [recipient, sender, subject, sent_at]
+      properties:
+        recipient:
+          type: string
+        sender:
+          type: string
+        subject:
+          type: string
+        sent_at:
+          type: string
+          format: date-time
+        message_id:
+          type: string
+          description: The provider's ID. Without one, recipient, time and subject tell sends apart.
+        label:
+          type: string
+        outcome:
+          type: string
+    ImportedSuppression:
+      type: object
+      required: [address, scope, reason, at]
+      properties:
+        address:
+          type: string
+          description: The address, or the domain when scope is domain.
+        scope:
+          $ref: "#/components/schemas/Scope"
+        reason:
+          type: string
+        at:
+          type: string
+          format: date-time
+        note:
+          type: string
+    ImportedLink:
+      type: object
+      required: [path, email]
+      properties:
+        path:
+          type: string
+          description: >-
+            The whole path an old unsubscribe link arrives on, such as `/unsubscribe/abc123`. It
+            then works as pochta's own: GET asks, POST (RFC 8058 one-click too) unsubscribes.
+        email:
+          type: string
+    ImportResult:
+      type: object
+      required: [read, added]
+      properties:
+        read:
+          type: integer
+          format: int32
+        added:
+          type: integer
+          format: int32
+          description: What pochta did not hold before.

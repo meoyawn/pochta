@@ -1,0 +1,5 @@
+.cache/
+.moon/cache/
+*.sqlite
+*.sqlite-*
+*.test

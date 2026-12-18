@@ -1,0 +1,61 @@
+toolchains:
+  default: system
+fileGroups:
+  go:
+    - go.mod
+    - go.sum
+    - sdk/go/go.mod
+    - '**/*.go'
+    - '**/*.sql'
+  api:
+    - api/openapi.yaml
+tasks:
+  codegen:
+    description: >-
+      Generate the server's and the Go SDK's wire types from api/openapi.yaml with oasmith. Both are
+      committed, since a program takes the SDK straight from this repository.
+    inputs: ['@group(api)']
+    outputs: [internal/openapi/**/*, sdk/go/internal/openapi/**/*]
+    script: |-
+      set -euo pipefail
+      for out in internal/openapi sdk/go/internal/openapi; do
+        rm -rf "$out"
+        oasmith --openapi api/openapi.yaml --mode types --lang go --out "$out"
+      done
+    options:
+      cache: true
+  generated:
+    description: See that the committed wire types are the contract's.
+    deps: [~:codegen]
+    inputs: ['@group(api)', '@group(go)']
+    script: git diff --exit-code -- internal/openapi sdk/go/internal/openapi
+    options:
+      cache: true
+  lint:
+    inputs: ['@group(go)', .golangci.yaml]
+    script: |-
+      set -euo pipefail
+      golangci-lint fmt
+      golangci-lint run ./...
+      # The Go SDK's module holds no SQL and no ruleguard DSL to read ruleguard.go's rule with.
+      cd sdk/go && golangci-lint fmt && golangci-lint run --disable gocritic ./...
+    options:
+      cache: true
+  e2e:
+    description: Drive the real binary over HTTP, the Go SDK sending to it and a fake SES taking its email.
+    inputs: ['@group(api)', '@group(go)']
+    script: go test -count=1 -timeout=2m ./e2e
+    options:
+      cache: true
+  build:
+    description: Build the binary into .cache, as VERSION.
+    inputs: ['@group(go)']
+    script: |-
+      set -euo pipefail
+      version="${VERSION:-dev}"
+      CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${version#v}" -o .cache/pochta ./cmd/pochta
+  check:
+    deps: [~:lint, ~:generated, ~:e2e]
+    inputs: []
+    options:
+      runInCI: false

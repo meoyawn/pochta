@@ -1,0 +1,91 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  relative-path-mode: gomod
+
+linters:
+  default: all
+  disable:
+    - arangolint
+    - clickhouselint
+    - contextcheck
+    - depguard
+    - err113
+    - errchkjson
+    - exhaustruct
+    - exhaustruct_v5
+    - forbidigo
+    - funcorder
+    - ginkgolinter
+    - gochecknoglobals
+    - goconst
+    - goheader
+    - gomodguard
+    - gomodguard_v2
+    - ireturn
+    - loggercheck
+    - nilnil
+    - nlreturn
+    - noinlineerr
+    - nonamedreturns
+    - prealloc
+    - protogetter
+    - rowserrcheck
+    - sloglint
+    - spancheck
+    - sqlclosecheck
+    - tagalign
+    - tagliatelle
+    - testifylint
+    - testpackage
+    - unqueryvet
+    - varnamelen
+    - wrapcheck
+    - wsl
+    - wsl_v5
+    - zerologlint
+  settings:
+    gomoddirectives:
+      # The tests send with the SDK beside them, not a published one.
+      replace-local: true
+    cyclop:
+      max-complexity: 12
+      package-average: 8
+    gocritic:
+      enabled-checks:
+        - ruleguard
+      settings:
+        ruleguard:
+          failOn: all
+          rules: "${base-path}/ruleguard.go"
+  exclusions:
+    generated: strict
+    warn-unused: true
+    paths:
+      # moon:gitignored-files
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # The tests run the binary they built, on files they made.
+      - linters: [gosec, funlen, musttag, unparam]
+        path: _test\.go
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gci
+    - gofumpt
+    - goimports
+  exclusions:
+    generated: strict
+    warn-unused: true
+    paths:
+      # moon:gitignored-files
