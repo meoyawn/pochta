@@ -36,7 +36,6 @@ func TestAStepGoesOutOnceWhenItsDelayHasPassed(t *testing.T) {
 	sent := s.ses.sent()
 	expect(t, "emails at the hour", len(sent), 1)
 	got := sent[0]
-	expect(t, "SES sender", got.From, "hello@product.test")
 	expect(t, "recipient", got.To, "sam@example.test")
 	expect(t, "From", got.Header.Get("From"), `"Ada from Product" <hello@product.test>`)
 	expect(t, "Reply-To", got.Header.Get("Reply-To"), "hello@product.test")

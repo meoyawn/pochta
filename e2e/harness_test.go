@@ -68,9 +68,9 @@ type fakeSES struct {
 
 // email is one email SES took.
 type email struct {
-	From, To string
-	Header   mail.Header
-	Body     string
+	To     string
+	Header mail.Header
+	Body   string
 }
 
 func (f *fakeSES) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -92,13 +92,17 @@ func (f *fakeSES) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			http.Error(writer, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// SES writes FromEmailAddress over the raw message's From header.
+		if input.FromEmailAddress != "" {
+			message.Header["From"] = []string{input.FromEmailAddress}
+		}
 		body, err := io.ReadAll(quotedprintable.NewReader(message.Body))
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusBadRequest)
 			return
 		}
 		f.emails = append(f.emails, email{
-			From: input.FromEmailAddress, To: strings.Join(input.Destination.ToAddresses, ","),
+			To:     strings.Join(input.Destination.ToAddresses, ","),
 			Header: message.Header, Body: strings.ReplaceAll(string(body), "\r\n", "\n"),
 		})
 		writer.Header().Set("Content-Type", "application/json")

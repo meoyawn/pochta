@@ -63,7 +63,7 @@ func (c *Client) Send(ctx context.Context, email Email) (string, error) {
 		return "", err
 	}
 	input := &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(email.From.Address),
+		FromEmailAddress: aws.String(email.From.String()),
 		Destination:      &types.Destination{ToAddresses: []string{email.To}},
 		Content:          &types.EmailContent{Raw: &types.RawMessage{Data: raw}},
 	}
