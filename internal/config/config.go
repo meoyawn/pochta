@@ -28,8 +28,6 @@ var (
 type Config struct {
 	// Product names the product on pochta's own pages, such as "You won't get emails from Product".
 	Product string `json:"product"`
-	// Footer is the template every email ends with, after a blank line. It must print .UnsubscribeURL.
-	Footer string `json:"footer"`
 	// Senders are who emails come from, by the name steps give.
 	Senders map[string]*Sender `json:"senders"`
 	// DailyCaps are the most emails a sending domain sends in a UTC day. A domain not named has no cap.
@@ -37,8 +35,6 @@ type Config struct {
 	// Sequences are what pochta sends.
 	Sequences []*Sequence `json:"sequences"`
 	SES       SES         `json:"ses"`
-
-	footer *template.Template
 }
 
 // Sender is one From address.
@@ -117,17 +113,6 @@ func (c *Config) check(folder string) error {
 	if c.SES.Region == "" {
 		return errors.New("ses needs a region")
 	}
-	if c.Footer == "" {
-		c.Footer = "Unsubscribe: {{.UnsubscribeURL}}"
-	}
-	footer, err := parse("footer", c.Footer)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(c.Footer, ".UnsubscribeURL") {
-		return errors.New("the footer must print .UnsubscribeURL")
-	}
-	c.footer = footer
 	if err := c.checkSenders(); err != nil {
 		return err
 	}
@@ -301,19 +286,17 @@ func (s *Sequence) Exits(eventType string) bool {
 	return slices.Contains(s.Exit, eventType)
 }
 
-// Render writes a step's subject and body, the footer after it.
+// Render writes a step's subject and body. The body is the template's alone: every email unsubscribes in one click
+// through its List-Unsubscribe header, and a template prints .UnsubscribeURL only where it wants the link seen.
 func (c *Config) Render(step *Step, fields Fields) (subject, body string, err error) {
-	var title, text, footer bytes.Buffer
+	var title, text bytes.Buffer
 	if err := step.Title.Execute(&title, fields); err != nil {
 		return "", "", err
 	}
 	if err := step.Body.Execute(&text, fields); err != nil {
 		return "", "", err
 	}
-	if err := c.footer.Execute(&footer, fields); err != nil {
-		return "", "", err
-	}
 	subject = strings.Join(strings.Fields(title.String()), " ")
-	body = strings.TrimRight(text.String(), "\n") + "\n\n" + strings.TrimRight(footer.String(), "\n") + "\n"
+	body = strings.TrimRight(text.String(), "\n") + "\n"
 	return subject, body, nil
 }

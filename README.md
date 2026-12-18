@@ -36,8 +36,10 @@ email is plain text, as a person would write it.
    when the process stopped is never sent again.
 
 Every email carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
-(RFC 8058), and a footer link. The link opens a page that asks; a POST, the page's button or a
-mailbox's one-click, unsubscribes.
+(RFC 8058): Gmail, Apple Mail and Yahoo show their own unsubscribe button, and its one-click POST
+unsubscribes. The body is your template and nothing else, so an email reads like one a person typed.
+A template that wants a visible link prints `{{.UnsubscribeURL}}`; the link opens a page that asks,
+and its button unsubscribes.
 
 ## Run it
 
@@ -56,7 +58,6 @@ systemd it takes a socket-activated socket in place of `--listen`.
 ```json
 {
   "product": "Product",
-  "footer": "Unsubscribe: {{.UnsubscribeURL}}",
   "senders": {
     "ada": { "from": "Ada from Product <hello@product.example>", "reply_to": "hello@product.example" }
   },
@@ -77,9 +78,9 @@ systemd it takes a socket-activated socket in place of `--listen`.
 
 - `product` names the product on the unsubscribe pages.
 - A step's body is `text`, or `text_file` beside the config: a Go
-  [text/template](https://pkg.go.dev/text/template) that may print `.FirstName`, `.Email` and `.Data`
-  (the trigger event's data). The `footer` follows it, after a blank line, and must print
-  `.UnsubscribeURL`.
+  [text/template](https://pkg.go.dev/text/template) that may print `.FirstName`, `.Email`, `.Data`
+  (the trigger event's data) and `.UnsubscribeURL`. pochta adds no footer: the body is exactly what
+  the template prints.
 - `delay` and a sequence's `expire` are Go durations (`1h`, `48h`). A step more than `expire` past its
   time (48h by default) is skipped, not sent late.
 - `ses.configuration_set` is optional: name one to have SES publish the emails' events somewhere.

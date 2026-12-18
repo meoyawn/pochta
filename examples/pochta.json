@@ -1,6 +1,5 @@
 {
   "product": "Product",
-  "footer": "Unsubscribe: {{.UnsubscribeURL}}",
   "senders": {
     "ada": { "from": "Ada from Product <hello@product.example>", "reply_to": "hello@product.example" }
   },

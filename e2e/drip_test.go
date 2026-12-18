@@ -47,9 +47,9 @@ func TestAStepGoesOutOnceWhenItsDelayHasPassed(t *testing.T) {
 	if !strings.HasPrefix(link, base+"/u/") {
 		t.Fatalf("List-Unsubscribe %q is not pochta's own link", link)
 	}
-	want := "Hi Sam,\n\nThanks for signing up. Which show are you bringing over?\n\nAda from Product\n\n" +
-		"Unsubscribe: " + link + "\n"
-	expect(t, "body", got.Body, want)
+	// The body is the template, and nothing else: no unsubscribe text it doesn't print.
+	expect(t, "body", got.Body,
+		"Hi Sam,\n\nThanks for signing up. Which show are you bringing over?\n\nAda from Product\n")
 
 	// Neither the same event again, nor a later one of the same kind, sends twice.
 	again := s.send(signup("usr_1", "sam@example.test", "Sam", 0))
@@ -93,6 +93,7 @@ func TestPayingEndsTheSequenceAndKeepsAPayerOut(t *testing.T) {
 func TestUnsubscribingStopsTheStepsLeft(t *testing.T) {
 	t.Parallel()
 	twoSteps := welcome()
+	twoSteps.Steps[0].Text = "Hi.\n\nStop these: {{.UnsubscribeURL}}"
 	twoSteps.Steps = append(twoSteps.Steps, step{
 		Name: "nudge", Delay: "24h", Sender: "ada", Subject: "Still there?", Text: "Hi again.",
 	})
@@ -101,7 +102,10 @@ func TestUnsubscribingStopsTheStepsLeft(t *testing.T) {
 	s.at(time.Hour)
 	sent := s.ses.sent()
 	expect(t, "first step", len(sent), 1)
-	link, err := url.Parse(strings.Trim(sent[0].Header.Get("List-Unsubscribe"), "<>"))
+	header := strings.Trim(sent[0].Header.Get("List-Unsubscribe"), "<>")
+	// A template that prints the link prints the header's.
+	expect(t, "body", sent[0].Body, "Hi.\n\nStop these: "+header+"\n")
+	link, err := url.Parse(header)
 	if err != nil {
 		t.Fatal(err)
 	}
