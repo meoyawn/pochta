@@ -151,6 +151,14 @@ _, err := client.Send(ctx, pochta.Event{
 })
 ```
 
+With the admin key, `NewAdmin` reads and manages the rest:
+
+```go
+admin := pochta.NewAdmin(server, os.Getenv("POCHTA_ADMIN_KEY"))
+sends, err := admin.Sends(ctx, "sam@example.com", 0)
+err = admin.Suppress(ctx, pochta.Suppression{Scope: pochta.ScopeAddress, Value: "sam@example.com", Reason: "asked"})
+```
+
 From anything else, `POST /v1/events` with `Authorization: Bearer $POCHTA_EVENTS_KEY`:
 
 ```json

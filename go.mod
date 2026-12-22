@@ -3,15 +3,6 @@ module github.com/meoyawn/pochta
 go 1.27.4
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.51.1
-	github.com/aws/aws-sdk-go-v2/config v1.34.2
-	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.1
-	github.com/aws/smithy-go v1.31.2
-	github.com/quasilyte/go-ruleguard/dsl v0.3.23
-	modernc.org/sqlite v1.63.0
-)
-
-require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.16 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
@@ -34,6 +25,15 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-require github.com/meoyawn/pochta/sdk/go v0.0.0
+require (
+	github.com/aws/aws-sdk-go-v2 v1.51.1
+	github.com/aws/aws-sdk-go-v2/config v1.34.2
+	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.1
+	github.com/aws/smithy-go v1.31.2
+	github.com/meoyawn/duckfunnel/sdk/go v0.3.0
+	github.com/meoyawn/pochta/sdk/go v0.0.0
+	github.com/quasilyte/go-ruleguard/dsl v0.3.23
+	modernc.org/sqlite v1.63.0
+)
 
 replace github.com/meoyawn/pochta/sdk/go => ./sdk/go

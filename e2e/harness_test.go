@@ -240,20 +240,6 @@ func (s *server) stop() {
 	}
 }
 
-// restart stops the server and runs it again, its config changed or not. Its clock starts over.
-func (s *server) restart(change func(config string) string) {
-	s.t.Helper()
-	s.stop()
-	raw, err := os.ReadFile(s.config)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if err := os.WriteFile(s.config, []byte(change(string(raw))), 0o600); err != nil {
-		s.t.Fatal(err)
-	}
-	s.run()
-}
-
 // start runs the server's process and waits for it to say where it listens.
 func (s *server) start(process *exec.Cmd) string {
 	t := s.t
@@ -349,6 +335,32 @@ func (s *server) at(after time.Duration) {
 	if got.status != http.StatusNoContent {
 		s.t.Fatalf("move the clock: %d %s", got.status, got.body)
 	}
+}
+
+// atUntil moves the clock and hangs up once something happens: a duckfunnel that is down is asked again and again.
+func (s *server) atUntil(after time.Duration, what string, happens <-chan struct{}) {
+	s.t.Helper()
+	ctx, hangUp := context.WithCancel(s.t.Context())
+	defer hangUp()
+	raw, err := json.Marshal(object{"now": start.Add(after)})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url()+"/v1/test/clock", bytes.NewReader(raw))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+adminKey)
+	var asking sync.WaitGroup
+	asking.Go(func() {
+		if response, err := s.client.Do(request); err == nil {
+			_ = response.Body.Close()
+			s.t.Errorf("the clock's move ended by itself: %s", response.Status)
+		}
+	})
+	within(s.t, what, happens)
+	hangUp()
+	asking.Wait()
 }
 
 // send sends an event with the SDK.

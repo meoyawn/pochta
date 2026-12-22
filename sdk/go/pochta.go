@@ -1,5 +1,6 @@
-// Package pochta sends a product's events to a pochta server (POST /v1/events of its openapi.yaml). Import it by
-// name, since formatters guess a package's name from its path's last element:
+// Package pochta calls a pochta server (its openapi.yaml): a [Client] sends a product's events, and an [Admin] reads
+// what was sent and manages suppressions. Import it by name, since formatters guess a package's name from its path's
+// last element:
 //
 //	import pochta "github.com/meoyawn/pochta/sdk/go"
 //
@@ -28,8 +29,9 @@ import (
 )
 
 const (
-	timeout     = 30 * time.Second
-	answerLimit = 64 << 10
+	timeout = 30 * time.Second
+	// answerLimit has room for the longest list, of 1000 emails.
+	answerLimit = 8 << 20
 )
 
 // Person is who did it, as the product knows them.
@@ -62,8 +64,7 @@ type Result struct {
 	Started, Exited []string
 }
 
-// Error is the server's refusal of an event: a bad key, or an event it cannot take. Sending it again changes
-// nothing.
+// Error is the server's refusal: a bad key, or something it cannot take. Asking again changes nothing.
 type Error struct {
 	// Status is the HTTP status, such as 400 or 401.
 	Status  int
@@ -79,51 +80,80 @@ func (e *Error) Error() string {
 
 // Client sends events with a key.
 type Client struct {
-	events *url.URL
+	server *url.URL
 	key    string
 	http   *http.Client
 }
 
 // New makes a client of the server at an origin, with the events key or the admin key.
 func New(server *url.URL, key string) *Client {
-	return &Client{events: server.JoinPath("/v1/events"), key: key, http: &http.Client{Timeout: timeout}}
+	return &Client{server: server, key: key, http: &http.Client{Timeout: timeout}}
 }
 
 // Send sends one event.
 func (c *Client) Send(ctx context.Context, event Event) (Result, error) {
-	body, err := json.Marshal(toWire(event))
-	if err != nil {
+	var result openapi.EventResult
+	if err := c.do(ctx, http.MethodPost, "/v1/events", nil, toWire(event), &result); err != nil {
 		return Result{}, err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.events.String(), bytes.NewReader(body))
+	return Result{Duplicate: result.Duplicate, Started: result.Started, Exited: result.Exited}, nil
+}
+
+// Health is nil when the server answers and its database opens. It needs no key.
+func (c *Client) Health(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/healthz", nil, nil, nil)
+}
+
+// do asks once, with a body unless it is nil, and reads the answer.
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, into any) error {
+	var sent io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		sent = bytes.NewReader(encoded)
+	}
+	target := c.server.JoinPath(path)
+	target.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(ctx, method, target.String(), sent)
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	request.Header.Set("Authorization", "Bearer "+c.key)
-	request.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	defer response.Body.Close()
+	return read(response, into)
+}
+
+// read reads an answer into a value unless it is nil.
+func read(response *http.Response, into any) error {
 	answer, err := io.ReadAll(io.LimitReader(response.Body, answerLimit))
 	if err != nil {
-		return Result{}, err
+		return err
 	}
 	if response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError &&
 		response.StatusCode != http.StatusTooManyRequests {
 		var problem openapi.Problem
 		_ = json.Unmarshal(answer, &problem)
-		return Result{}, &Error{Status: response.StatusCode, Message: problem.Message}
+		return &Error{Status: response.StatusCode, Message: problem.Message}
 	}
-	if response.StatusCode != http.StatusOK {
-		return Result{}, fmt.Errorf("pochta: %s", response.Status)
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("pochta: %s", response.Status)
 	}
-	var result openapi.EventResult
-	if err := json.Unmarshal(answer, &result); err != nil {
-		return Result{}, fmt.Errorf("pochta: %w", err)
+	if into == nil {
+		return nil
 	}
-	return Result{Duplicate: result.Duplicate, Started: result.Started, Exited: result.Exited}, nil
+	if err := json.Unmarshal(answer, into); err != nil {
+		return fmt.Errorf("pochta: %w", err)
+	}
+	return nil
 }
 
 func toWire(event Event) openapi.Event {

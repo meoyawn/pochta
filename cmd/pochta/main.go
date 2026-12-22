@@ -210,7 +210,7 @@ func newReporter(loaded *config.Config, data *store.Store, log *slog.Logger) (*r
 		return nil, errors.New("POCHTA_DUCKFUNNEL_KEY must be a duckfunnel server client's ID:SECRET")
 	}
 	data.Reporting = true
-	return report.New(data, loaded.Duckfunnel.Origin.JoinPath("v1", "in").String(), id, secret, log), nil
+	return report.New(data, loaded.Duckfunnel.Origin, id, secret, log), nil
 }
 
 // serveFlags checks what serve was given: its flags, and the keys in its environment.

@@ -3,44 +3,42 @@
 package report
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"strings"
+	"net/url"
 	"sync"
 	"time"
 
+	duckfunnel "github.com/meoyawn/duckfunnel/sdk/go"
 	"github.com/meoyawn/pochta/internal/store"
 )
 
 const (
 	batch    = 100
 	interval = time.Minute
+	// patience is how long a pass keeps asking a duckfunnel that is down.
+	patience = 30 * time.Second
 	timeout  = 10 * time.Second
-	readBack = 1 << 10
 )
 
 // Reporter sends what the store keeps for duckfunnel, one pass at a time. A nil one has no duckfunnel to tell.
 type Reporter struct {
-	store      *store.Store
-	log        *slog.Logger
-	endpoint   string
-	id, secret string
-	http       *http.Client
-	mu         sync.Mutex
+	store  *store.Store
+	client *duckfunnel.Client
+	log    *slog.Logger
+	mu     sync.Mutex
 }
 
-// New makes a reporter that sends to endpoint with the ID and secret of a duckfunnel server client.
-func New(data *store.Store, endpoint, id, secret string, log *slog.Logger) *Reporter {
-	return &Reporter{store: data, log: log, endpoint: endpoint, id: id, secret: secret, http: &http.Client{
-		Timeout: timeout,
-		// The secret goes to duckfunnel and nowhere it points.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+// New makes a reporter that sends to the duckfunnel at origin with the ID and secret of a server client.
+func New(data *store.Store, origin *url.URL, id, secret string, log *slog.Logger) *Reporter {
+	return &Reporter{store: data, log: log, client: duckfunnel.New(origin, id, secret, duckfunnel.Options{
+		Client: &http.Client{
+			Timeout: timeout,
+			// The secret goes to duckfunnel and nowhere it points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	})}
 }
 
 // Run passes every interval until ctx ends.
@@ -67,12 +65,12 @@ func (r *Reporter) Pass(ctx context.Context) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	patient, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
 	for {
-		reports, err := r.store.Unreported(ctx, batch)
-		for _, each := range reports {
-			if err = r.one(ctx, each); err != nil {
-				break
-			}
+		reports, err := r.store.Unreported(patient, batch)
+		if err == nil {
+			err = r.tell(patient, reports)
 		}
 		if err != nil && ctx.Err() == nil {
 			r.log.WarnContext(ctx, "duckfunnel will be told later", "error", err)
@@ -83,44 +81,30 @@ func (r *Reporter) Pass(ctx context.Context) {
 	}
 }
 
-func (r *Reporter) one(ctx context.Context, report store.Report) error {
-	status, answer, err := r.post(ctx, report)
-	switch {
-	case err != nil:
+func (r *Reporter) tell(ctx context.Context, reports []store.Report) error {
+	events := make([]duckfunnel.Event, len(reports))
+	for i, each := range reports {
+		properties := map[string]any{"sequence": each.Sequence}
+		if each.Step != "" {
+			properties["step"] = each.Step
+		}
+		// Only the person's ID says who it is, and no page says how they came: a report never changes either.
+		events[i] = duckfunnel.Event{
+			ID: each.ID, Name: each.Name, Time: each.At, Account: each.PersonID, Properties: properties,
+		}
+	}
+	result, err := r.client.Send(ctx, events...)
+	if err != nil {
 		return err
-	case status == http.StatusBadRequest:
-		// It would be refused every time, and hold back the rest.
-		r.log.ErrorContext(ctx, "duckfunnel refused a report", "id", report.ID, "answer", answer)
-	case status != http.StatusOK:
-		return fmt.Errorf("duckfunnel answered %d: %s", status, answer)
 	}
-	return r.store.Reported(ctx, report.ID)
-}
-
-func (r *Reporter) post(ctx context.Context, report store.Report) (int, string, error) {
-	properties := map[string]string{"sequence": report.Sequence}
-	if report.Step != "" {
-		properties["step"] = report.Step
+	// It would refuse them every time.
+	for _, each := range result.Refused {
+		r.log.ErrorContext(ctx, "duckfunnel refused a report", "id", each.ID, "reason", each.Reason)
 	}
-	// Only the person's ID says who it is, and no page says how they came: a report never changes either.
-	body, err := json.Marshal(map[string]any{"events": []map[string]any{{
-		"id": report.ID, "name": report.Name, "time": report.At.Format(time.RFC3339Nano), "account": report.PersonID,
-		"properties": properties,
-	}}})
-	if err != nil {
-		return 0, "", err
+	for _, each := range reports {
+		if err := r.store.Reported(ctx, each.ID); err != nil {
+			return err
+		}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return 0, "", err
-	}
-	request.SetBasicAuth(r.id, r.secret)
-	request.Header.Set("Content-Type", "application/json")
-	response, err := r.http.Do(request)
-	if err != nil {
-		return 0, "", err
-	}
-	defer response.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(response.Body, readBack))
-	return response.StatusCode, strings.TrimSpace(string(answer)), err
+	return nil
 }

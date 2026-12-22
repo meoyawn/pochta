@@ -138,21 +138,26 @@ func TestAnOutageLosesNoEventAndCountsNoneTwice(t *testing.T) {
 	t.Parallel()
 	duckfunnel := newDuckfunnel(t)
 	s := newReportingServer(t, duckfunnel, 25, welcome())
+	asked := make(chan struct{}, manyEmails)
 	duckfunnel.answers(func(writer http.ResponseWriter, _ *http.Request) {
+		asked <- struct{}{}
 		http.Error(writer, "down", http.StatusServiceUnavailable)
 	})
 	s.send(signup("usr_1", "sam@example.test", "", 0))
-	s.at(time.Hour)
+	s.atUntil(time.Hour, "duckfunnel is asked while it is down", asked)
 	expect(t, "emails during the outage", len(s.ses.sent()), 1)
 	expect(t, "events during the outage", len(duckfunnel.events(t)), 0)
 
-	// What waits outlives the process. Then duckfunnel takes an event, and its answer is lost.
-	s.restart(func(config string) string { return config })
+	// What waits outlives the process. Then duckfunnel takes the events, and its answer is lost.
+	s.stop()
+	s.run()
+	taken := make(chan struct{}, manyEmails)
 	duckfunnel.answers(func(writer http.ResponseWriter, request *http.Request) {
 		duckfunnel.take(httptest.NewRecorder(), request)
+		taken <- struct{}{}
 		http.Error(writer, "the proxy lost it", http.StatusBadGateway)
 	})
-	s.at(2 * time.Hour)
+	s.atUntil(2*time.Hour, "duckfunnel takes the events", taken)
 	duckfunnel.answers(nil)
 	s.at(3 * time.Hour)
 	s.at(4 * time.Hour)
@@ -161,7 +166,8 @@ func TestAnOutageLosesNoEventAndCountsNoneTwice(t *testing.T) {
 	expect(t, "the first", events[0].Name, "sequence_started")
 	expect(t, "the second", events[1].Name, "email_sent")
 	expect(t, "when it was sent, not reported", events[1].Time, start.Add(time.Hour))
-	expect(t, "requests: the lost one again, and no other", len(duckfunnel.sent), 3)
+	const twice = 2
+	expect(t, "events sent: each again, and then no more", len(duckfunnel.sent), twice*len(events))
 	expect(t, "emails after it", len(s.ses.sent()), 1)
 }
 
@@ -170,9 +176,10 @@ func TestADuckfunnelThatNeverAnswersHoldsNoEmailBack(t *testing.T) {
 	duckfunnel := newDuckfunnel(t)
 	s := newReportingServer(t, duckfunnel, 25, welcome())
 	asked, release := make(chan struct{}, manyEmails), make(chan struct{})
-	duckfunnel.answers(func(http.ResponseWriter, *http.Request) {
+	duckfunnel.answers(func(writer http.ResponseWriter, request *http.Request) {
 		asked <- struct{}{}
 		<-release
+		duckfunnel.take(writer, request)
 	})
 	s.send(signup("usr_1", "sam@example.test", "", 0))
 	var moves sync.WaitGroup
@@ -209,6 +216,24 @@ func TestARefusedEventHoldsNoOtherBack(t *testing.T) {
 	events := duckfunnel.events(t)
 	expect(t, "events after the refused one", len(events), 1)
 	expect(t, "the event", events[0].Name, "email_sent")
+}
+
+func TestTheSecretGoesNowhereDuckfunnelPoints(t *testing.T) {
+	t.Parallel()
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("pochta followed a redirect")
+	}))
+	t.Cleanup(elsewhere.Close)
+	duckfunnel := newDuckfunnel(t)
+	s := newReportingServer(t, duckfunnel, 25, welcome())
+	duckfunnel.answers(func(writer http.ResponseWriter, request *http.Request) {
+		http.Redirect(writer, request, elsewhere.URL, http.StatusTemporaryRedirect)
+	})
+	s.send(signup("usr_1", "sam@example.test", "", 0))
+	s.at(time.Minute)
+	duckfunnel.answers(nil)
+	s.at(2 * time.Minute)
+	expect(t, "events once it points nowhere", len(duckfunnel.events(t)), 1)
 }
 
 // v0.3.0 gave two tables a column that nothing fills any more.
