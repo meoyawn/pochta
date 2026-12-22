@@ -11,9 +11,9 @@ import (
 // Report is something pochta did that duckfunnel has yet to take.
 type Report struct {
 	// ID is the same however often it is sent, so duckfunnel keeps it once.
-	ID, Name, PersonID      string
-	Sequence, Step, Variant string
-	At                      time.Time
+	ID, Name, PersonID string
+	Sequence, Step     string
+	At                 time.Time
 }
 
 // reportStarted keeps that a person entered a sequence, in the transaction that enters them.
@@ -23,10 +23,9 @@ func (s *Store) reportStarted(ctx context.Context, tx *sql.Tx, plan Plan, event 
 	}
 	// A person is in a sequence once, ever. Their ID may be as long as duckfunnel lets an event's be, so it is hashed.
 	sum := sha256.Sum256([]byte(plan.Name + "\n" + event.PersonID))
-	_, err := tx.ExecContext(ctx, `INSERT INTO reports (id, name, person_id, sequence, step, variant, at)
-		VALUES (?, 'sequence_started', ?, ?, '', ?, ?) ON CONFLICT DO NOTHING`,
-		"sequence_started:"+hex.EncodeToString(sum[:]), event.PersonID, plan.Name, plan.Variant,
-		millis(event.ReceivedAt))
+	_, err := tx.ExecContext(ctx, `INSERT INTO reports (id, name, person_id, sequence, step, at)
+		VALUES (?, 'sequence_started', ?, ?, '', ?) ON CONFLICT DO NOTHING`,
+		"sequence_started:"+hex.EncodeToString(sum[:]), event.PersonID, plan.Name, millis(event.ReceivedAt))
 	return err
 }
 
@@ -35,9 +34,9 @@ func (s *Store) reportSent(ctx context.Context, tx *sql.Tx, stepID int64) error 
 	if !s.Reporting {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO reports (id, name, person_id, sequence, step, variant, at)
+	_, err := tx.ExecContext(ctx, `INSERT INTO reports (id, name, person_id, sequence, step, at)
 		SELECT 'email_sent:' || messages.provider_id, 'email_sent', enrollments.person_id, enrollments.sequence,
-			steps.step, enrollments.variant, messages.sent_at
+			steps.step, messages.sent_at
 		FROM steps
 		JOIN enrollments ON enrollments.id = steps.enrollment_id
 		JOIN messages ON messages.id = steps.message_id
@@ -47,7 +46,7 @@ func (s *Store) reportSent(ctx context.Context, tx *sql.Tx, stepID int64) error 
 
 // Unreported lists what duckfunnel has yet to take, oldest first.
 func (s *Store) Unreported(ctx context.Context, limit int) ([]Report, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, person_id, sequence, step, variant, at FROM reports
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, person_id, sequence, step, at FROM reports
 		ORDER BY at, id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -60,7 +59,7 @@ func (s *Store) Unreported(ctx context.Context, limit int) ([]Report, error) {
 			at     int64
 		)
 		if err := rows.Scan(&report.ID, &report.Name, &report.PersonID, &report.Sequence, &report.Step,
-			&report.Variant, &at); err != nil {
+			&at); err != nil {
 			return nil, err
 		}
 		report.At = Time(at)

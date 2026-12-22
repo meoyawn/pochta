@@ -1,13 +1,16 @@
 package e2e_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite" // The driver.
 )
 
 const (
@@ -81,7 +84,7 @@ func (d *fakeDuckfunnel) answers(answer http.HandlerFunc) {
 type reported struct {
 	Name, Account string
 	Time          time.Time
-	Properties    struct{ Sequence, Step, Variant string }
+	Properties    struct{ Sequence, Step string }
 }
 
 func (d *fakeDuckfunnel) events(t *testing.T) []reported {
@@ -112,9 +115,9 @@ func TestDuckfunnelHearsOfEachStartAndEmail(t *testing.T) {
 	expect(t, "events", len(duckfunnel.kept), 2)
 	// Whole events, so that nothing in them can say how someone came: no url, no utm, no address.
 	expect(t, "the start", withoutID(t, duckfunnel.kept[0]), `{"account":"usr_1","name":"sequence_started",`+
-		`"properties":{"sequence":"welcome","variant":""},"time":"2031-03-03T09:05:00Z"}`)
+		`"properties":{"sequence":"welcome"},"time":"2031-03-03T09:05:00Z"}`)
 	expect(t, "the email", withoutID(t, duckfunnel.kept[1]), `{"account":"usr_1","name":"email_sent",`+
-		`"properties":{"sequence":"welcome","step":"hello","variant":""},"time":"2031-03-03T10:00:00Z"}`)
+		`"properties":{"sequence":"welcome","step":"hello"},"time":"2031-03-03T10:00:00Z"}`)
 }
 
 func withoutID(t *testing.T, event string) string {
@@ -208,121 +211,33 @@ func TestARefusedEventHoldsNoOtherBack(t *testing.T) {
 	expect(t, "the event", events[0].Name, "email_sent")
 }
 
-func split() sequence {
-	s := welcome()
-	s.Variants = []object{
-		{"name": "fast", "weight": 1, "steps": object{
-			"hello": object{"delay": "15m", "subject": "Quick", "text": "Quick, {{.FirstName}}."},
-		}},
-		{"name": "hour", "weight": 1},
-		{"name": "none", "weight": 1, "holdout": true},
-	}
-	return s
-}
-
-func TestVariantsSplitASequence(t *testing.T) {
+// v0.3.0 gave two tables a column that nothing fills any more.
+func TestWhatV030LeftGoesOnWithoutItsColumns(t *testing.T) {
 	t.Parallel()
 	duckfunnel := newDuckfunnel(t)
-	s := newReportingServer(t, duckfunnel, 1000, split())
-	const people = 90
-	for i := range people {
-		id := "usr_" + string(rune('a'+i%26)) + strings.Repeat("x", i/26)
-		s.send(signup(id, id+"@example.test", "Sam", 0))
+	s := newReportingServer(t, duckfunnel, 25, welcome())
+	s.send(signup("usr_1", "sam@example.test", "", 0))
+	s.stop()
+	db, err := sql.Open("sqlite", filepath.Join(s.data, "pochta.sqlite"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	s.at(15 * time.Minute)
-	fast := s.ses.sent()
+	if _, err := db.ExecContext(t.Context(), `ALTER TABLE enrollments ADD COLUMN variant TEXT NOT NULL DEFAULT '';
+		ALTER TABLE reports RENAME TO old;
+		CREATE TABLE reports (id TEXT PRIMARY KEY, name TEXT NOT NULL, person_id TEXT NOT NULL,
+			sequence TEXT NOT NULL, step TEXT NOT NULL, variant TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+		INSERT INTO reports SELECT id, name, person_id, sequence, step, '', at FROM old;
+		DROP TABLE old`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.run()
 	s.at(time.Hour)
-	all := s.ses.sent()
-	s.at(24 * time.Hour)
-	expect(t, "emails a day later", len(s.ses.sent()), len(all))
-	const unchanged = "Hi Sam,\n\nThanks for signing up. Which show are you bringing over?\n\nAda from Product"
-	for i, each := range all {
-		subject, body := "Your Product account", unchanged
-		if i < len(fast) {
-			subject, body = "Quick", "Quick, Sam."
-		}
-		expect(t, "subject", each.Header.Get("Subject"), subject)
-		expect(t, "body", each.Body, body+"\n")
-	}
-
-	started, sent := map[string]string{}, map[string]int{}
-	for _, event := range duckfunnel.events(t) {
-		variant := event.Properties.Variant
-		switch event.Name {
-		case "sequence_started":
-			started[event.Account] = variant
-			sent[variant] += 0
-		case "email_sent":
-			sent[variant]++
-			expect(t, "the variant of "+event.Account+"'s email", variant, started[event.Account])
-		}
-	}
-	expect(t, "people who started", len(started), people)
-	expect(t, "emails to the holdout", sent["none"], 0)
-	expect(t, "emails to fast", sent["fast"], len(fast))
-	expect(t, "emails to hour", sent["hour"], len(all)-len(fast))
-	held := people - len(all)
-	for name, count := range map[string]int{"fast": len(fast), "hour": len(all) - len(fast), "none": held} {
-		if count < people/6 || count > people/2 {
-			t.Errorf("%s got %d of %d people, far from a third", name, count, people)
-		}
-	}
-}
-
-func TestAPersonStaysInTheirVariant(t *testing.T) {
-	t.Parallel()
-	firstly, again := newDuckfunnel(t), newDuckfunnel(t)
-	first, second := newReportingServer(t, firstly, 1000, split()), newReportingServer(t, again, 1000, split())
-	ids := []string{"usr_1", "usr_2", "usr_3", "usr_4", "usr_5", "usr_6", "usr_7", "usr_8"}
-	for i := range ids {
-		first.send(signup(ids[i], ids[i]+"@example.test", "", 0))
-		// Another installation, and people in another order: the hash alone decides.
-		other := ids[len(ids)-1-i]
-		second.send(signup(other, other+"@example.test", "", 0))
-	}
-	first.at(0)
-	second.at(0)
-	before := variants(t, firstly)
-	for person, variant := range variants(t, again) {
-		expect(t, person+"'s variant elsewhere", variant, before[person])
-	}
-
-	// Nearly everyone new would get hour now. Whoever is in fast already still gets fast's email.
-	first.restart(func(config string) string {
-		return strings.Replace(config, `"name":"hour","weight":1`, `"name":"hour","weight":1000000`, 1)
-	})
-	first.at(time.Hour)
-	emails := 0
-	for _, event := range firstly.events(t) {
-		if event.Name == "email_sent" {
-			emails++
-			expect(t, event.Account+"'s variant when emailed", event.Properties.Variant, before[event.Account])
-		}
-	}
-	quick, wantQuick := 0, 0
-	for _, each := range first.ses.sent() {
-		if each.Header.Get("Subject") == "Quick" {
-			quick++
-		}
-	}
-	for _, variant := range before {
-		if variant == "fast" {
-			wantQuick++
-		}
-	}
-	if wantQuick == 0 || wantQuick == emails {
-		t.Fatalf("the people picked prove nothing: %v", before)
-	}
-	expect(t, "fast's emails", quick, wantQuick)
-}
-
-func variants(t *testing.T, duckfunnel *fakeDuckfunnel) map[string]string {
-	t.Helper()
-	found := map[string]string{}
-	for _, event := range duckfunnel.events(t) {
-		if event.Name == "sequence_started" {
-			found[event.Account] = event.Properties.Variant
-		}
-	}
-	return found
+	expect(t, "emails", len(s.ses.sent()), 1)
+	events := duckfunnel.events(t)
+	expect(t, "events", len(events), 2)
+	expect(t, "what waited", events[0].Name, "sequence_started")
+	expect(t, "what came after", events[1].Name, "email_sent")
 }

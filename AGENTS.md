@@ -7,8 +7,6 @@
 - The one exception to "no webhooks" is a duckfunnel, when the config names one (`internal/report`): it hears of
   every `sequence_started` and `email_sent`. SQLite keeps each until duckfunnel takes it, and no email
   ever waits for that. They name the person by ID and carry no URL, so they never change how someone came.
-- A person's variant is a hash of the sequence and the person, kept with the enrollment: changing the
-  weights never moves someone already in.
 - One installation is one product. Everything about the product (senders, sequences, caps, pages'
   wording) comes from the config; nothing in the code names one.
 - An email goes out at most once: a step is marked sending before SES is called, and a step that was

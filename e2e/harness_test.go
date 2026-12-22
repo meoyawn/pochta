@@ -152,8 +152,6 @@ type sequence struct {
 	Trigger string   `json:"trigger"`
 	Exit    []string `json:"exit,omitempty"`
 	Steps   []step   `json:"steps"`
-	// Variants are as the config has them.
-	Variants []object `json:"variants,omitempty"`
 }
 
 type step struct {

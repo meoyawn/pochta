@@ -87,23 +87,6 @@ systemd it takes a socket-activated socket in place of `--listen`.
 
 See [examples](examples/).
 
-### Split a sequence
-
-A sequence may split its people between variants, by weight. Each is the sequence with what it changes in a
-step (`delay`, `subject`, `text` or `text_file`), or a `holdout`, which sends nothing:
-
-```json
-"variants": [
-  { "name": "quick", "weight": 1, "steps": { "hello": { "delay": "15m" } } },
-  { "name": "hour", "weight": 1 },
-  { "name": "nothing", "weight": 1, "holdout": true }
-]
-```
-
-A hash of the sequence and the person's ID picks the variant, and pochta keeps it: a person stays in theirs,
-even when the weights change. Take the variants out once you have decided, and whoever is still waiting for a
-step gets it as the sequence has it.
-
 ### Measure what an email did
 
 pochta doesn't track opens or clicks. It can tell a [duckfunnel](https://github.com/meoyawn/duckfunnel) who got
@@ -117,15 +100,15 @@ what, which then shows what those people did next:
 
 | Event | When | Properties |
 | --- | --- | --- |
-| `sequence_started` | the trigger is taken, whatever is sent later | `sequence`, `variant` |
-| `email_sent` | SES takes a step's email | `sequence`, `step`, `variant` |
+| `sequence_started` | the trigger is taken, whatever is sent later | `sequence` |
+| `email_sent` | SES takes a step's email | `sequence`, `step` |
 
-`variant` is empty when the sequence has none. Each event's `account` is the person's ID, so send both the same
-ID. An event waits in SQLite until duckfunnel takes it, and no email waits for that.
+Each event's `account` is the person's ID, so send both the same ID. An event waits in SQLite until duckfunnel
+takes it, and no email waits for that.
 
-To compare variants, count from `sequence_started`, not from `email_sent`: an email sent after 15 minutes has had
-longer to work than one sent after an hour, and a holdout has no email to count from. duckfunnel's `compare` tool
-does it: start `sequence_started`, where `sequence` is yours, by `variant`.
+To judge a change to a sequence, count from `sequence_started`, not from `email_sent`: an email sent after 15
+minutes has had longer to work than one sent after an hour. duckfunnel's `compare` tool does it, for the days
+before the change and the days after.
 
 ### AWS
 

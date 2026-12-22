@@ -68,8 +68,6 @@ type Sequence struct {
 	// Expire is how long past its time a step may still go out, as a Go duration. 48h when empty.
 	Expire string  `json:"expire"`
 	Steps  []*Step `json:"steps"`
-	// Variants split its people between ways of doing it. Without any, everyone gets the steps as they are.
-	Variants []*Variant `json:"variants"`
 
 	ExpireAfter time.Duration `json:"-"`
 }
@@ -210,10 +208,7 @@ func (c *Config) checkSequence(folder string, sequence *Sequence) error {
 		}
 		sequence.ExpireAfter = expire
 	}
-	if err := c.checkSteps(folder, sequence); err != nil {
-		return err
-	}
-	return c.checkVariants(folder, sequence)
+	return c.checkSteps(folder, sequence)
 }
 
 func (c *Config) checkSteps(folder string, sequence *Sequence) error {
@@ -296,6 +291,20 @@ func (c *Config) Sequence(name string) *Sequence {
 		}
 	}
 	return nil
+}
+
+// Step finds a step by its name, and the one after it.
+func (s *Sequence) Step(name string) (step, next *Step) {
+	for index, candidate := range s.Steps {
+		if candidate.Name != name {
+			continue
+		}
+		if index+1 < len(s.Steps) {
+			next = s.Steps[index+1]
+		}
+		return candidate, next
+	}
+	return nil, nil
 }
 
 // Exits reports whether an event type ends the sequence.

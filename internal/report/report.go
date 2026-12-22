@@ -98,7 +98,7 @@ func (r *Reporter) one(ctx context.Context, report store.Report) error {
 }
 
 func (r *Reporter) post(ctx context.Context, report store.Report) (int, string, error) {
-	properties := map[string]string{"sequence": report.Sequence, "variant": report.Variant}
+	properties := map[string]string{"sequence": report.Sequence}
 	if report.Step != "" {
 		properties["step"] = report.Step
 	}

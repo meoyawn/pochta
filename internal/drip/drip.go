@@ -127,7 +127,7 @@ func (d *Drip) one(ctx context.Context, due store.Due, now time.Time) error {
 	if sequence == nil {
 		return d.Store.Fail(ctx, due.StepID, "the config no longer has the sequence", now)
 	}
-	step, next := sequence.Step(due.Variant, due.Step)
+	step, next := sequence.Step(due.Step)
 	if step == nil {
 		return d.Store.Fail(ctx, due.StepID, "the config no longer has the step", now)
 	}
