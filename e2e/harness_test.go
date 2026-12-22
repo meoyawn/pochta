@@ -30,6 +30,7 @@ const (
 	startTimeout = 20 * time.Second
 	adminKey     = "admin-key-of-at-least-thirty-two-characters"
 	eventsKey    = "events-key-of-at-least-thirty-two-characters"
+	manyEmails   = 1000
 	base         = "http://links.product.test"
 )
 
@@ -61,7 +62,9 @@ type object = map[string]any
 
 // fakeSES answers SendEmail and GetSuppressedDestination, and keeps every email.
 type fakeSES struct {
-	mu         sync.Mutex
+	mu sync.Mutex
+	// took says whom each email went to, as SES takes it.
+	took       chan string
 	emails     []email
 	suppressed map[string]string
 }
@@ -105,6 +108,7 @@ func (f *fakeSES) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			To:     strings.Join(input.Destination.ToAddresses, ","),
 			Header: message.Header, Body: strings.ReplaceAll(string(body), "\r\n", "\n"),
 		})
+		f.took <- f.emails[len(f.emails)-1].To
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(writer, `{"MessageId":"ses-%d"}`, len(f.emails))
 	case request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v2/email/suppression/addresses/"):
@@ -137,6 +141,9 @@ type server struct {
 	ses     *fakeSES
 	client  *http.Client
 	events  *pochta.Client
+	// data and config are what it runs on, so a test can run it again on them.
+	data, config string
+	process      *exec.Cmd
 }
 
 // sequence is one sequence of a test's config.
@@ -145,6 +152,8 @@ type sequence struct {
 	Trigger string   `json:"trigger"`
 	Exit    []string `json:"exit,omitempty"`
 	Steps   []step   `json:"steps"`
+	// Variants are as the config has them.
+	Variants []object `json:"variants,omitempty"`
 }
 
 type step struct {
@@ -169,7 +178,16 @@ func welcome() sequence {
 
 func newServer(t *testing.T, dailyCap int, sequences ...sequence) *server {
 	t.Helper()
-	s := &server{t: t, ses: &fakeSES{suppressed: map[string]string{}}, client: &http.Client{}}
+	return newReportingServer(t, nil, dailyCap, sequences...)
+}
+
+// newReportingServer is a server that tells a duckfunnel what it does, when there is one.
+func newReportingServer(t *testing.T, duckfunnel *fakeDuckfunnel, dailyCap int, sequences ...sequence) *server {
+	t.Helper()
+	s := &server{
+		t: t, ses: &fakeSES{suppressed: map[string]string{}, took: make(chan string, manyEmails)},
+		client: &http.Client{}, data: t.TempDir(), config: filepath.Join(t.TempDir(), "pochta.json"),
+	}
 	ses := httptest.NewServer(s.ses)
 	t.Cleanup(ses.Close)
 	configuration := object{
@@ -181,28 +199,61 @@ func newServer(t *testing.T, dailyCap int, sequences ...sequence) *server {
 		"sequences":  sequences,
 		"ses":        object{"region": "eu-central-1", "endpoint": ses.URL},
 	}
+	if duckfunnel != nil {
+		configuration["duckfunnel"] = object{"url": duckfunnel.url}
+	}
 	raw, err := json.Marshal(configuration)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "pochta.json")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := os.WriteFile(s.config, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	process := exec.CommandContext(context.Background(), binary, "serve", "--data", t.TempDir(), "--config", path,
+	t.Cleanup(s.stop)
+	s.run()
+	return s
+}
+
+// run starts the server's process on its data and config.
+func (s *server) run() {
+	t := s.t
+	t.Helper()
+	s.process = exec.CommandContext(context.Background(), binary, "serve", "--data", s.data, "--config", s.config,
 		"--base", base, "--listen", "127.0.0.1:0")
-	process.Env = []string{
+	s.process.Env = []string{
 		"HOME=" + t.TempDir(), "POCHTA_ADMIN_KEY=" + adminKey, "POCHTA_EVENTS_KEY=" + eventsKey,
+		"POCHTA_DUCKFUNNEL_KEY=" + duckfunnelID + ":" + duckfunnelSecret,
 		"POCHTA_TEST_CLOCK=" + start.Format(time.RFC3339),
 		"AWS_ACCESS_KEY_ID=test", "AWS_SECRET_ACCESS_KEY=test", "AWS_EC2_METADATA_DISABLED=true",
 	}
-	s.address = s.start(process)
+	s.address = s.start(s.process)
 	origin, err := url.Parse(s.url())
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.events = pochta.New(origin, eventsKey)
-	return s
+}
+
+func (s *server) stop() {
+	_ = s.process.Process.Signal(syscall.SIGTERM)
+	var exit *exec.ExitError
+	if err := s.process.Wait(); err != nil && !errors.As(err, &exit) {
+		s.t.Error(err)
+	}
+}
+
+// restart stops the server and runs it again, its config changed or not. Its clock starts over.
+func (s *server) restart(change func(config string) string) {
+	s.t.Helper()
+	s.stop()
+	raw, err := os.ReadFile(s.config)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(s.config, []byte(change(string(raw))), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	s.run()
 }
 
 // start runs the server's process and waits for it to say where it listens.
@@ -216,13 +267,6 @@ func (s *server) start(process *exec.Cmd) string {
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = process.Process.Signal(syscall.SIGTERM)
-		var exit *exec.ExitError
-		if err := process.Wait(); err != nil && !errors.As(err, &exit) {
-			t.Error(err)
-		}
-	})
 	lines, found := bufio.NewScanner(logs), make(chan string, 1)
 	go func() {
 		for lines.Scan() {

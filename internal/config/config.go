@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +36,15 @@ type Config struct {
 	// Sequences are what pochta sends.
 	Sequences []*Sequence `json:"sequences"`
 	SES       SES         `json:"ses"`
+	// Duckfunnel is told who entered each sequence and which emails went to whom, when it is given.
+	Duckfunnel *Duckfunnel `json:"duckfunnel"`
+}
+
+// Duckfunnel is the analytics server that keeps what pochta did. Its key is in the environment, not here.
+type Duckfunnel struct {
+	URL string `json:"url"`
+
+	Origin *url.URL `json:"-"`
 }
 
 // Sender is one From address.
@@ -58,6 +68,8 @@ type Sequence struct {
 	// Expire is how long past its time a step may still go out, as a Go duration. 48h when empty.
 	Expire string  `json:"expire"`
 	Steps  []*Step `json:"steps"`
+	// Variants split its people between ways of doing it. Without any, everyone gets the steps as they are.
+	Variants []*Variant `json:"variants"`
 
 	ExpireAfter time.Duration `json:"-"`
 }
@@ -119,6 +131,9 @@ func (c *Config) check(folder string) error {
 	if err := c.checkCaps(); err != nil {
 		return err
 	}
+	if err := c.checkDuckfunnel(); err != nil {
+		return err
+	}
 	names := map[string]bool{}
 	for _, sequence := range c.Sequences {
 		if names[sequence.Name] {
@@ -138,6 +153,19 @@ func (c *Config) checkCaps() error {
 			return fmt.Errorf("daily_caps: %q must be a lower-case domain with a cap of 0 or more", domain)
 		}
 	}
+	return nil
+}
+
+func (c *Config) checkDuckfunnel() error {
+	if c.Duckfunnel == nil {
+		return nil
+	}
+	origin, err := url.Parse(c.Duckfunnel.URL)
+	if err != nil || origin.Host == "" || (origin.Scheme != "https" && origin.Scheme != "http") {
+		return fmt.Errorf("duckfunnel: url %q must be its origin, such as https://analytics.example.com",
+			c.Duckfunnel.URL)
+	}
+	c.Duckfunnel.Origin = origin
 	return nil
 }
 
@@ -182,7 +210,10 @@ func (c *Config) checkSequence(folder string, sequence *Sequence) error {
 		}
 		sequence.ExpireAfter = expire
 	}
-	return c.checkSteps(folder, sequence)
+	if err := c.checkSteps(folder, sequence); err != nil {
+		return err
+	}
+	return c.checkVariants(folder, sequence)
 }
 
 func (c *Config) checkSteps(folder string, sequence *Sequence) error {
@@ -265,20 +296,6 @@ func (c *Config) Sequence(name string) *Sequence {
 		}
 	}
 	return nil
-}
-
-// Step finds a step by its name, and the one after it.
-func (s *Sequence) Step(name string) (step, next *Step) {
-	for index, candidate := range s.Steps {
-		if candidate.Name != name {
-			continue
-		}
-		if index+1 < len(s.Steps) {
-			next = s.Steps[index+1]
-		}
-		return candidate, next
-	}
-	return nil, nil
 }
 
 // Exits reports whether an event type ends the sequence.

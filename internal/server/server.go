@@ -17,6 +17,7 @@ import (
 	"github.com/meoyawn/pochta/internal/config"
 	"github.com/meoyawn/pochta/internal/drip"
 	"github.com/meoyawn/pochta/internal/openapi"
+	"github.com/meoyawn/pochta/internal/report"
 	"github.com/meoyawn/pochta/internal/store"
 )
 
@@ -42,6 +43,8 @@ type Server struct {
 	Log    *slog.Logger
 	// Manual is set only in tests: POST /v1/test/clock moves it and sends what is due.
 	Manual *drip.ManualClock
+	// Reporter tells duckfunnel what happened, when the config names one. Only a test's clock calls it from here.
+	Reporter *report.Reporter
 }
 
 // Handler routes every request.
@@ -132,7 +135,7 @@ func (s *Server) events(writer http.ResponseWriter, request *http.Request) {
 		refuse(writer, http.StatusBadRequest, err.Error())
 		return
 	}
-	recorded, err := s.Store.Record(request.Context(), event, s.plans())
+	recorded, err := s.Store.Record(request.Context(), event, s.plans(event.PersonID))
 	if err != nil {
 		s.fail(writer, request, err)
 		return
@@ -145,13 +148,19 @@ func (s *Server) events(writer http.ResponseWriter, request *http.Request) {
 	})
 }
 
-func (s *Server) plans() []store.Plan {
+// plans are the sequences as one person would go through them.
+func (s *Server) plans(person string) []store.Plan {
 	plans := make([]store.Plan, 0, len(s.Config.Sequences))
 	for _, sequence := range s.Config.Sequences {
-		plans = append(plans, store.Plan{
-			Name: sequence.Name, Trigger: sequence.Trigger, Exit: sequence.Exit,
-			FirstStep: sequence.Steps[0].Name, FirstDelay: sequence.Steps[0].After,
-		})
+		plan := store.Plan{Name: sequence.Name, Trigger: sequence.Trigger, Exit: sequence.Exit}
+		variant := sequence.Assign(person)
+		if variant != nil {
+			plan.Variant = variant.Name
+		}
+		if first := sequence.First(variant); first != nil {
+			plan.FirstStep, plan.FirstDelay = first.Name, first.After
+		}
+		plans = append(plans, plan)
 	}
 	return plans
 }
@@ -340,6 +349,7 @@ func (s *Server) clock(writer http.ResponseWriter, request *http.Request) {
 		s.fail(writer, request, err)
 		return
 	}
+	s.Reporter.Pass(request.Context())
 	writer.WriteHeader(http.StatusNoContent)
 }
 

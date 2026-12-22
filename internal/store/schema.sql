@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS enrollments (
     person_id TEXT NOT NULL REFERENCES people (id),
     event_id TEXT NOT NULL REFERENCES events (id),
     started_at INTEGER NOT NULL,
+    -- The sequence's variant the person got, for good; '' when it had none.
+    variant TEXT NOT NULL DEFAULT '',
     -- active, done, exited (an exit event), stopped (suppressed or unsubscribed)
     state TEXT NOT NULL DEFAULT 'active',
     reason TEXT NOT NULL DEFAULT '',
@@ -70,6 +72,17 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_today ON messages (sender_domain, sent_at) WHERE origin = 'pochta';
 CREATE INDEX IF NOT EXISTS messages_recipient ON messages (recipient, sent_at);
 CREATE INDEX IF NOT EXISTS messages_sent ON messages (sent_at);
+
+-- reports are what duckfunnel has yet to take: a row goes once it has.
+CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    person_id TEXT NOT NULL,
+    sequence TEXT NOT NULL,
+    step TEXT NOT NULL,
+    variant TEXT NOT NULL,
+    at INTEGER NOT NULL
+) STRICT;
 
 -- suppressions are addresses, or whole domains, pochta never sends to.
 CREATE TABLE IF NOT EXISTS suppressions (

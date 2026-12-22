@@ -25,6 +25,7 @@ import (
 	"github.com/meoyawn/pochta/internal/config"
 	"github.com/meoyawn/pochta/internal/drip"
 	"github.com/meoyawn/pochta/internal/openapi"
+	"github.com/meoyawn/pochta/internal/report"
 	"github.com/meoyawn/pochta/internal/server"
 	"github.com/meoyawn/pochta/internal/ses"
 	"github.com/meoyawn/pochta/internal/store"
@@ -32,8 +33,8 @@ import (
 
 const usage = `pochta is a single-binary drip email server on Amazon SES.
 
-On the server, with POCHTA_ADMIN_KEY (and POCHTA_EVENTS_KEY, for a backend that only sends events) and AWS
-credentials in the environment:
+On the server, with POCHTA_ADMIN_KEY (and POCHTA_EVENTS_KEY, for a backend that only sends events), AWS credentials
+and, when the config names a duckfunnel, POCHTA_DUCKFUNNEL_KEY in the environment:
   pochta serve --data DIR --config FILE --base URL [--listen ADDR]
                                 takes the socket systemd passes in place of ADDR (socket activation)
   pochta key                    print a new random key
@@ -158,6 +159,10 @@ func serve(ctx context.Context, given *flags) error {
 		return err
 	}
 	defer data.Close()
+	reporter, err := newReporter(loaded, data, log)
+	if err != nil {
+		return err
+	}
 	mailer, err := ses.New(ctx, loaded.SES.Region, loaded.SES.ConfigurationSet, loaded.SES.Endpoint)
 	if err != nil {
 		return err
@@ -183,13 +188,29 @@ func serve(ctx context.Context, given *flags) error {
 	if err != nil {
 		return err
 	}
-	handler := (&server.Server{Config: loaded, Store: data, Drip: dripper, Keys: keys, Log: log, Manual: manual}).
-		Handler()
+	handler := (&server.Server{
+		Config: loaded, Store: data, Drip: dripper, Keys: keys, Log: log, Manual: manual, Reporter: reporter,
+	}).Handler()
 	log.InfoContext(ctx, "listening", "address", listener.Addr().String(), "version", version)
 	if manual == nil {
 		go func() { _ = dripper.Run(ctx) }()
+		// On its own, so nothing duckfunnel does holds an email back.
+		go reporter.Run(ctx)
 	}
 	return attend(ctx, handler, listener)
+}
+
+// newReporter has the store keep reports and makes what sends them, when the config names a duckfunnel.
+func newReporter(loaded *config.Config, data *store.Store, log *slog.Logger) (*report.Reporter, error) {
+	if loaded.Duckfunnel == nil {
+		return nil, nil
+	}
+	id, secret, _ := strings.Cut(os.Getenv("POCHTA_DUCKFUNNEL_KEY"), ":")
+	if id == "" || secret == "" {
+		return nil, errors.New("POCHTA_DUCKFUNNEL_KEY must be a duckfunnel server client's ID:SECRET")
+	}
+	data.Reporting = true
+	return report.New(data, loaded.Duckfunnel.Origin.JoinPath("v1", "in").String(), id, secret, log), nil
 }
 
 // serveFlags checks what serve was given: its flags, and the keys in its environment.

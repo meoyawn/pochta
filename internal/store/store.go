@@ -48,6 +48,8 @@ var ErrNotFound = errors.New("not found")
 // Store is the database.
 type Store struct {
 	db *sql.DB
+	// Reporting keeps a report for duckfunnel of every start and every email.
+	Reporting bool
 }
 
 // Open opens the database in a directory, creating both when absent.
@@ -67,7 +69,23 @@ func Open(ctx context.Context, directory string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
+	if err := addVariant(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("add enrollments.variant: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// addVariant gives a database made before sequences had variants the column.
+func addVariant(ctx context.Context, db *sql.DB) error {
+	var has bool
+	if err := db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pragma_table_info('enrollments') WHERE name = 'variant')").
+		Scan(&has); err != nil || has {
+		return err
+	}
+	_, err := db.ExecContext(ctx, "ALTER TABLE enrollments ADD COLUMN variant TEXT NOT NULL DEFAULT ''")
+	return err
 }
 
 // Close closes the database.
@@ -118,12 +136,15 @@ type Event struct {
 	Data string
 }
 
-// Plan is what the store needs to know of a sequence to start and end it.
+// Plan is what the store needs to know of a sequence to start one person on it and end it.
 type Plan struct {
 	Name, Trigger string
 	Exit          []string
-	FirstStep     string
-	FirstDelay    time.Duration
+	// Variant is the one the person gets, if the sequence has any.
+	Variant string
+	// FirstStep is empty for someone who is to get nothing.
+	FirstStep  string
+	FirstDelay time.Duration
 }
 
 // Recorded is what an event changed.
@@ -174,7 +195,7 @@ func (s *Store) Record(ctx context.Context, event Event, plans []Plan) (Recorded
 			if plan.Trigger != event.Type {
 				continue
 			}
-			started, err := enroll(ctx, tx, plan, event)
+			started, err := s.enroll(ctx, tx, plan, event)
 			if err != nil {
 				return err
 			}
@@ -187,7 +208,7 @@ func (s *Store) Record(ctx context.Context, event Event, plans []Plan) (Recorded
 	return result, err
 }
 
-func enroll(ctx context.Context, tx *sql.Tx, plan Plan, event Event) (bool, error) {
+func (s *Store) enroll(ctx context.Context, tx *sql.Tx, plan Plan, event Event) (bool, error) {
 	for _, exit := range plan.Exit {
 		var exited bool
 		if err := tx.QueryRowContext(ctx,
@@ -200,14 +221,22 @@ func enroll(ctx context.Context, tx *sql.Tx, plan Plan, event Event) (bool, erro
 		}
 	}
 	var enrollment int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO enrollments (sequence, person_id, event_id, started_at)
-		VALUES (?, ?, ?, ?) ON CONFLICT (sequence, person_id) DO NOTHING RETURNING id`,
-		plan.Name, event.PersonID, event.ID, millis(event.ReceivedAt)).Scan(&enrollment)
+	err := tx.QueryRowContext(ctx, `INSERT INTO enrollments (sequence, person_id, event_id, started_at, variant)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT (sequence, person_id) DO NOTHING RETURNING id`,
+		plan.Name, event.PersonID, event.ID, millis(event.ReceivedAt), plan.Variant).Scan(&enrollment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if err := s.reportStarted(ctx, tx, plan, event); err != nil {
+		return false, err
+	}
+	if plan.FirstStep == "" {
+		_, err := tx.ExecContext(ctx, `UPDATE enrollments SET state = 'done', reason = 'holdout', ended_at = started_at
+			WHERE id = ?`, enrollment)
+		return err == nil, err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO steps (enrollment_id, step, due_at, updated_at) VALUES (?, ?, ?, ?)",
 		enrollment, plan.FirstStep, millis(event.HappenedAt.Add(plan.FirstDelay)), millis(event.ReceivedAt))
@@ -273,15 +302,15 @@ func endEnrollments(ctx context.Context, tx *sql.Tx, scope enrollmentScope, key,
 // Due is a scheduled step whose time has come.
 type Due struct {
 	StepID                      int64
-	Sequence, Step              string
+	Sequence, Variant, Step     string
 	DueAt                       time.Time
 	Email, FirstName, EventData string
 }
 
 // DueSteps lists steps due by now, soonest first.
 func (s *Store) DueSteps(ctx context.Context, now time.Time, limit int) ([]Due, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT steps.id, enrollments.sequence, steps.step, steps.due_at,
-			people.email, people.first_name, events.data
+	rows, err := s.db.QueryContext(ctx, `SELECT steps.id, enrollments.sequence, enrollments.variant, steps.step,
+			steps.due_at, people.email, people.first_name, events.data
 		FROM steps
 		JOIN enrollments ON enrollments.id = steps.enrollment_id
 		JOIN people ON people.id = enrollments.person_id
@@ -298,8 +327,8 @@ func (s *Store) DueSteps(ctx context.Context, now time.Time, limit int) ([]Due, 
 			step Due
 			at   int64
 		)
-		if err := rows.Scan(&step.StepID, &step.Sequence, &step.Step, &at, &step.Email, &step.FirstName,
-			&step.EventData); err != nil {
+		if err := rows.Scan(&step.StepID, &step.Sequence, &step.Variant, &step.Step, &at, &step.Email,
+			&step.FirstName, &step.EventData); err != nil {
 			return nil, err
 		}
 		step.DueAt = Time(at)
@@ -484,6 +513,9 @@ func (s *Store) Sent(ctx context.Context, stepID int64, message Message, next *N
 		var enrollment int64
 		if err := tx.QueryRowContext(ctx, `UPDATE steps SET state = 'sent', message_id = ?, updated_at = ?
 			WHERE id = ? RETURNING enrollment_id`, id, millis(message.SentAt), stepID).Scan(&enrollment); err != nil {
+			return err
+		}
+		if err := s.reportSent(ctx, tx, stepID); err != nil {
 			return err
 		}
 		if next == nil {
