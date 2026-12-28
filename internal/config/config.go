@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	html "html/template"
+	"io"
 	"net/mail"
 	"net/url"
 	"os"
@@ -29,6 +31,8 @@ var (
 type Config struct {
 	// Product names the product on pochta's own pages, such as "You won't get emails from Product".
 	Product string `json:"product"`
+	// PageFile names a template of the pages unsubscribe links open, beside the config. Without it they are pochta's own.
+	PageFile string `json:"page_file"`
 	// Senders are who emails come from, by the name steps give.
 	Senders map[string]*Sender `json:"senders"`
 	// DailyCaps are the most emails a sending domain sends in a UTC day. A domain not named has no cap.
@@ -38,6 +42,8 @@ type Config struct {
 	SES       SES         `json:"ses"`
 	// Duckfunnel is told who entered each sequence and which emails went to whom, when it is given.
 	Duckfunnel *Duckfunnel `json:"duckfunnel"`
+
+	Page *html.Template `json:"-"`
 }
 
 // Duckfunnel is the analytics server that keeps what pochta did. Its key is in the environment, not here.
@@ -123,6 +129,9 @@ func (c *Config) check(folder string) error {
 	if c.SES.Region == "" {
 		return errors.New("ses needs a region")
 	}
+	if err := c.checkPage(folder); err != nil {
+		return err
+	}
 	if err := c.checkSenders(); err != nil {
 		return err
 	}
@@ -140,6 +149,35 @@ func (c *Config) check(folder string) error {
 		names[sequence.Name] = true
 		if err := c.checkSequence(folder, sequence); err != nil {
 			return fmt.Errorf("sequence %q: %w", sequence.Name, err)
+		}
+	}
+	return nil
+}
+
+// Page is what a page's template may print. It asks, says it is done, or, with neither, doesn't know the link.
+type Page struct {
+	Ask, Done bool
+	// Email is whose link it is.
+	Email string
+	// Title and Text are what pochta's own page says.
+	Title, Text string
+}
+
+func (c *Config) checkPage(folder string) error {
+	if c.PageFile == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(folder, c.PageFile))
+	if err != nil {
+		return fmt.Errorf("page_file: %w", err)
+	}
+	if c.Page, err = html.New("page").Parse(string(raw)); err != nil {
+		return fmt.Errorf("page_file: %w", err)
+	}
+	// A template that fails on one of its pages fails here, not when a person opens it.
+	for _, page := range []Page{{Ask: true}, {Done: true}, {}} {
+		if err := c.Page.Execute(io.Discard, page); err != nil {
+			return fmt.Errorf("page_file: %w", err)
 		}
 	}
 	return nil

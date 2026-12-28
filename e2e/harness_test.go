@@ -212,6 +212,30 @@ func newReportingServer(t *testing.T, duckfunnel *fakeDuckfunnel, dailyCap int, 
 	return s
 }
 
+// setPage gives its config a page_file, which its next run reads.
+func (s *server) setPage(page string) {
+	s.t.Helper()
+	raw, err := os.ReadFile(s.config)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var configuration object
+	if err := json.Unmarshal(raw, &configuration); err != nil {
+		s.t.Fatal(err)
+	}
+	configuration["page_file"] = "page.html"
+	if raw, err = json.Marshal(configuration); err != nil {
+		s.t.Fatal(err)
+	}
+	for file, content := range map[string][]byte{
+		s.config: raw, filepath.Join(filepath.Dir(s.config), "page.html"): []byte(page),
+	} {
+		if err := os.WriteFile(file, content, 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+}
+
 // run starts the server's process on its data and config.
 func (s *server) run() {
 	t := s.t

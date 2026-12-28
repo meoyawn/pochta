@@ -347,7 +347,8 @@ func (s *Server) clock(writer http.ResponseWriter, request *http.Request) {
 	writer.WriteHeader(http.StatusNoContent)
 }
 
-var page = template.Must(template.New("page").Parse(`<!doctype html>
+// ownPage is the page of a config that names no page_file.
+var ownPage = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -362,12 +363,11 @@ button { font: inherit; padding: 0.5rem 1.25rem; cursor: pointer; }
 {{if .Ask}}<form method="post"><button type="submit">Unsubscribe</button></form>{{end}}
 `))
 
-type pageData struct {
-	Title, Text string
-	Ask         bool
-}
-
-func show(writer http.ResponseWriter, status int, data pageData) {
+func (s *Server) show(writer http.ResponseWriter, status int, data config.Page) {
+	page := s.Config.Page
+	if page == nil {
+		page = ownPage
+	}
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Referrer-Policy", "no-referrer")
@@ -386,7 +386,7 @@ func (s *Server) link(writer http.ResponseWriter, request *http.Request) {
 	}
 	email, err := s.Store.Link(ctx, path)
 	if errors.Is(err, store.ErrNotFound) || path == "/" {
-		show(writer, http.StatusNotFound, pageData{
+		s.show(writer, http.StatusNotFound, config.Page{
 			Title: "This link is no longer valid", Text: "Reply to any email we sent you, and we'll stop.",
 		})
 		return
@@ -396,8 +396,9 @@ func (s *Server) link(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if request.Method != http.MethodPost {
-		show(writer, http.StatusOK, pageData{
-			Title: "Unsubscribe", Text: "Stop emails from " + s.Config.Product + " to " + email + "?", Ask: true,
+		s.show(writer, http.StatusOK, config.Page{
+			Ask: true, Email: email,
+			Title: "Unsubscribe", Text: "Stop emails from " + s.Config.Product + " to " + email + "?",
 		})
 		return
 	}
@@ -407,7 +408,8 @@ func (s *Server) link(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	s.Log.InfoContext(ctx, "unsubscribed", "path_prefix", prefix(path))
-	show(writer, http.StatusOK, pageData{
+	s.show(writer, http.StatusOK, config.Page{
+		Done: true, Email: email,
 		Title: "You're unsubscribed", Text: s.Config.Product + " won't email " + email + " again.",
 	})
 }

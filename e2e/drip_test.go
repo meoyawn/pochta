@@ -128,6 +128,24 @@ func TestUnsubscribingStopsTheStepsLeft(t *testing.T) {
 	expect(t, "an unknown link", s.do("", http.MethodGet, "/u/no-such-token", "", nil).status, http.StatusNotFound)
 }
 
+func TestAProductsOwnPageAsksAndSaysItIsDone(t *testing.T) {
+	t.Parallel()
+	s := newServer(t, 25, welcome())
+	s.send(signup("usr_3", "o'hara@example.test", "", 0))
+	s.at(time.Hour)
+	link, err := url.Parse(strings.Trim(s.ses.sent()[0].Header.Get("List-Unsubscribe"), "<>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.stop()
+	s.setPage("{{if .Ask}}Leave, {{.Email}}? {{.Title}}.{{else if .Done}}Bye, {{.Email}}. {{.Title}}.{{else}}Who?{{end}}")
+	s.run()
+	page := func(method, path string) string { return string(s.do("", method, path, "", nil).body) }
+	expect(t, "the page that asks", page(http.MethodGet, link.Path), "Leave, o&#39;hara@example.test? Unsubscribe.")
+	expect(t, "the page after", page(http.MethodPost, link.Path), "Bye, o&#39;hara@example.test. You&#39;re unsubscribed.")
+	expect(t, "an unknown link's page", page(http.MethodGet, "/u/no-such-token"), "Who?")
+}
+
 func TestADomainSendsNoMoreThanItsDailyCap(t *testing.T) {
 	t.Parallel()
 	s := newServer(t, 2, welcome())

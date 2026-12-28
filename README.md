@@ -77,6 +77,10 @@ systemd it takes a socket-activated socket in place of `--listen`.
 ```
 
 - `product` names the product on the unsubscribe pages.
+- `page_file` is optional: a file beside the config that replaces those pages with your own, an
+  [html/template](https://pkg.go.dev/html/template). It is all three: `.Ask` is true when it asks
+  (put `<form method="post">` and a button there), `.Done` once they unsubscribed, and neither for a
+  link pochta doesn't know. It may print `.Email`, and pochta's own words, `.Title` and `.Text`.
 - A step's body is `text`, or `text_file` beside the config: a Go
   [text/template](https://pkg.go.dev/text/template) that may print `.FirstName`, `.Email`, `.Data`
   (the trigger event's data) and `.UnsubscribeURL`. pochta adds no footer: the body is exactly what
