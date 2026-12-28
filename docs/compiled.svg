@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 214" role="img" aria-labelledby="t"><title id="t">Time to write one React Email: 16 ms compiled with bun compile, 224 ms with bun run.</title>
+<style>
+text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;fill:#0a0b0f}
+.paper{fill:#f5f4f0}.box{fill:#fff}.on{fill:#5165ee}.gray{fill:#c9cad3}
+.h{font-size:23px;font-weight:700;letter-spacing:-.4px}.p{font-size:17px;fill:#5b5e69}
+.w{fill:#fff}.arrow{stroke:#5165ee;stroke-width:3.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){text{fill:#f3f4f7}.paper{fill:#15161c}.box{fill:#22232d}.p{fill:#a5a8b6}.gray{fill:#4a4d5c}.arrow{stroke:#8f9cff}.w{fill:#fff}}
+</style>
+<rect class="paper" width="1160" height="214" rx="32"/>
+<text class="h" x="36" y="54">Time to write one React Email, shorter is better</text>
+<text class="h" style="font-size:20px" x="36" y="107">bun compile</text>
+<rect class="on" x="320" y="78" width="43.2" height="42" rx="12"/>
+<text class="h" style="font-size:20px" x="379.2" y="107">16 ms</text>
+<text class="p" style="font-size:20px" x="36" y="161">bun run</text>
+<rect class="gray" x="320" y="132" width="604.8" height="42" rx="12"/>
+<text class="h" style="font-size:20px" x="940.8" y="161">224 ms</text>
+</svg>

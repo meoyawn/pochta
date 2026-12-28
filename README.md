@@ -23,6 +23,8 @@ with HTML beside the text.
 
 ## How it works
 
+![Someone signs up and your backend tells pochta. pochta waits until the email is due. Your program writes it, in HTML and text, with their name. Amazon SES sends it once and whole, or it waits.](docs/how-it-works.svg)
+
 1. Your backend sends events: `signup.completed` when someone signs up, `subscription.started` when they
    pay. Each event names its person (your ID of them, their email, a first name) and has an ID of its
    own: sending it again changes nothing, so retry freely.
@@ -120,8 +122,13 @@ its stdout with one JSON object, and exits with 0:
 { "subject": "Welcome, Sam", "text": "Hi Sam, …", "html": "<!doctype html>…" }
 ```
 
-Both go out as one email. Leave `html` out for one of text alone. It can be written in anything: React Email compiled
-to one executable, a Go binary, a script.
+Both go out as one email. Leave `html` out for one of text alone. It can be written in anything: a script, a Go binary,
+or [React Email](https://react.email) compiled to one executable by [Bun](https://bun.com/blog/bun-v1.5),
+which needs no JavaScript runtime on the server and starts at once:
+
+![Time to write one React Email: 16 ms compiled with bun compile, 224 ms with bun run.](docs/compiled.svg)
+
+<sub>Median of 22 runs on an Apple silicon Mac, start to finish.</sub>
 
 - The config alone says what runs: `command` is the program and its arguments, run with no shell, and nothing in an
   event changes them. One with a slash in its name is beside the config; one without is found on `PATH`. If it isn't

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 308" role="img" aria-labelledby="t"><title id="t">Someone signs up and your backend tells pochta. pochta waits until the email is due. Your program writes it, in HTML and text, with their name. Amazon SES sends it once and whole, or it waits.</title>
+<style>
+text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;fill:#0a0b0f}
+.paper{fill:#f5f4f0}.box{fill:#fff}.on{fill:#5165ee}.gray{fill:#c9cad3}
+.h{font-size:23px;font-weight:700;letter-spacing:-.4px}.p{font-size:17px;fill:#5b5e69}
+.w{fill:#fff}.arrow{stroke:#5165ee;stroke-width:3.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-color-scheme:dark){text{fill:#f3f4f7}.paper{fill:#15161c}.box{fill:#22232d}.p{fill:#a5a8b6}.gray{fill:#4a4d5c}.arrow{stroke:#8f9cff}.w{fill:#fff}}
+</style>
+<rect class="paper" width="1160" height="308" rx="32"/>
+<rect class="box" x="36" y="36" width="231.5" height="236" rx="26"/>
+<text x="58" y="94" font-size="38">👤</text>
+<text class="h" x="58" y="140">Someone signs up</text>
+<text class="p" x="58" y="174">Your backend</text>
+<text class="p" x="58" y="198">tells pochta</text>
+<path class="arrow" d="M280.5 154h27m-10-10 10 10-10 10"/>
+<rect class="box" x="321.5" y="36" width="231.5" height="236" rx="26"/>
+<text x="343.5" y="94" font-size="38">⏱️</text>
+<text class="h" x="343.5" y="140">pochta waits</text>
+<text class="p" x="343.5" y="174">Until the email</text>
+<text class="p" x="343.5" y="198">is due</text>
+<path class="arrow" d="M566 154h27m-10-10 10 10-10 10"/>
+<rect class="on" x="607" y="36" width="231.5" height="236" rx="26"/>
+<text x="629" y="94" font-size="38">✍️</text>
+<text class="h w" x="629" y="140">Your program</text>
+<text class="h w" x="629" y="168">writes it</text>
+<text class="p w" x="629" y="202">In HTML and text,</text>
+<text class="p w" x="629" y="226">with their name</text>
+<path class="arrow" d="M851.5 154h27m-10-10 10 10-10 10"/>
+<rect class="box" x="892.5" y="36" width="231.5" height="236" rx="26"/>
+<text x="914.5" y="94" font-size="38">📬</text>
+<text class="h" x="914.5" y="140">Amazon SES</text>
+<text class="h" x="914.5" y="168">sends it</text>
+<text class="p" x="914.5" y="202">Once and whole,</text>
+<text class="p" x="914.5" y="226">or it waits</text>
+</svg>
