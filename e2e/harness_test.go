@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +76,42 @@ type email struct {
 	To     string
 	Header mail.Header
 	Body   string
+	// HTML is the second part of an email that has two.
+	HTML string
+}
+
+// parts reads an email's body, and its HTML when it has any.
+func parts(message *mail.Message) (body, html string, err error) {
+	kind, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+	if err != nil {
+		return "", "", err
+	}
+	unix := func(raw []byte) string { return strings.ReplaceAll(string(raw), "\r\n", "\n") }
+	if kind != "multipart/alternative" {
+		raw, err := io.ReadAll(quotedprintable.NewReader(message.Body))
+		return unix(raw), "", err
+	}
+	// The reader undoes quoted-printable itself.
+	both := multipart.NewReader(message.Body, params["boundary"])
+	var read []string
+	for _, want := range []string{"text/plain; charset=utf-8", "text/html; charset=utf-8"} {
+		part, err := both.NextPart()
+		if err != nil {
+			return "", "", err
+		}
+		if got := part.Header.Get("Content-Type"); got != want {
+			return "", "", fmt.Errorf("a part is %q, want %q", got, want)
+		}
+		raw, err := io.ReadAll(part)
+		if err != nil {
+			return "", "", err
+		}
+		read = append(read, unix(raw))
+	}
+	if _, err := both.NextPart(); !errors.Is(err, io.EOF) {
+		return "", "", fmt.Errorf("after the HTML came %w, not the end", err)
+	}
+	return read[0], read[1], nil
 }
 
 func (f *fakeSES) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -99,14 +137,14 @@ func (f *fakeSES) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		if input.FromEmailAddress != "" {
 			message.Header["From"] = []string{input.FromEmailAddress}
 		}
-		body, err := io.ReadAll(quotedprintable.NewReader(message.Body))
+		body, html, err := parts(message)
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusBadRequest)
 			return
 		}
 		f.emails = append(f.emails, email{
 			To:     strings.Join(input.Destination.ToAddresses, ","),
-			Header: message.Header, Body: strings.ReplaceAll(string(body), "\r\n", "\n"),
+			Header: message.Header, Body: body, HTML: html,
 		})
 		f.took <- f.emails[len(f.emails)-1].To
 		writer.Header().Set("Content-Type", "application/json")
@@ -151,6 +189,7 @@ type sequence struct {
 	Name    string   `json:"name"`
 	Trigger string   `json:"trigger"`
 	Exit    []string `json:"exit,omitempty"`
+	Expire  string   `json:"expire,omitempty"`
 	Steps   []step   `json:"steps"`
 }
 
@@ -158,8 +197,11 @@ type step struct {
 	Name    string `json:"name"`
 	Delay   string `json:"delay"`
 	Sender  string `json:"sender"`
-	Subject string `json:"subject"`
-	Text    string `json:"text"`
+	Subject string `json:"subject,omitempty"`
+	Text    string `json:"text,omitempty"`
+	// Command writes the email in place of Subject and Text.
+	Command []string `json:"command,omitempty"`
+	Timeout string   `json:"timeout,omitempty"`
 }
 
 const welcomeText = "{{if .FirstName}}Hi {{.FirstName}},{{else}}Hi,{{end}}\n\nThanks for signing up. Which show " +
@@ -243,7 +285,7 @@ func (s *server) run() {
 	s.process = exec.CommandContext(context.Background(), binary, "serve", "--data", s.data, "--config", s.config,
 		"--base", base, "--listen", "127.0.0.1:0")
 	s.process.Env = []string{
-		"HOME=" + t.TempDir(), "POCHTA_ADMIN_KEY=" + adminKey, "POCHTA_EVENTS_KEY=" + eventsKey,
+		"HOME=" + t.TempDir(), "PATH=" + os.Getenv("PATH"), "POCHTA_ADMIN_KEY=" + adminKey, "POCHTA_EVENTS_KEY=" + eventsKey,
 		"POCHTA_DUCKFUNNEL_KEY=" + duckfunnelID + ":" + duckfunnelSecret,
 		"POCHTA_TEST_CLOCK=" + start.Format(time.RFC3339),
 		"AWS_ACCESS_KEY_ID=test", "AWS_SECRET_ACCESS_KEY=test", "AWS_EC2_METADATA_DISABLED=true",

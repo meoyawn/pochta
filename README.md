@@ -3,7 +3,7 @@
 Drip email for one product, sent through Amazon SES.
 
 One static Go binary, one SQLite database. Your backend tells pochta what people did; pochta sends the
-plain-text emails your config says to send, once each, with one-click unsubscribe, and stops when they
+emails your config says to send, once each, with one-click unsubscribe, and stops when they
 unsubscribe, bounce, complain, or do what the sequence waits for.
 
 ## vs. Customer.io and Loops
@@ -13,12 +13,13 @@ unsubscribe, bounce, complain, or do what the sequence waits for.
 | **Runs** | Their cloud | 1 static binary on your server |
 | **Sends through** | Their mail servers | Your own Amazon SES account and domain |
 | **Price** | Per contact, per month | SES's, about $0.10 per 1,000 emails |
-| **Sequences** | Built in a web editor | A JSON file and plain-text templates, in git |
+| **Sequences** | Built in a web editor | A JSON file, and plain-text templates or a program of yours, in git |
 | **Tracking** | Opens, clicks, pixels | None; [what people did next](#measure-what-an-email-did), if you run a duckfunnel |
 | **Your data** | Theirs to hold | One SQLite file |
 
-pochta has no contact lists, campaign builder, segments, HTML editor, or open and click tracking. Every
-email is plain text, as a person would write it.
+pochta has no contact lists, campaign builder, segments, HTML editor, or open and click tracking. An
+email is plain text, as a person would write it, or [what your own program writes](#emails-a-program-writes),
+with HTML beside the text.
 
 ## How it works
 
@@ -37,7 +38,7 @@ email is plain text, as a person would write it.
 
 Every email carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
 (RFC 8058): Gmail, Apple Mail and Yahoo show their own unsubscribe button, and its one-click POST
-unsubscribes. The body is your template and nothing else, so an email reads like one a person typed.
+unsubscribes. The body is your template, or your program's, and nothing else, so an email reads like one a person typed.
 A template that wants a visible link prints `{{.UnsubscribeURL}}`; the link opens a page that asks,
 and its button unsubscribes.
 
@@ -85,11 +86,56 @@ systemd it takes a socket-activated socket in place of `--listen`.
   [text/template](https://pkg.go.dev/text/template) that may print `.FirstName`, `.Email`, `.Data`
   (the trigger event's data) and `.UnsubscribeURL`. pochta adds no footer: the body is exactly what
   the template prints.
+- `command` is a program that writes the whole email, in place of a subject and a text: see
+  [below](#emails-a-program-writes).
 - `delay` and a sequence's `expire` are Go durations (`1h`, `48h`). A step more than `expire` past its
   time (48h by default) is skipped, not sent late.
 - `ses.configuration_set` is optional: name one to have SES publish the emails' events somewhere.
 
 See [examples](examples/).
+
+### Emails a program writes
+
+For HTML, a step names a program of yours in place of `subject` and `text`:
+
+```json
+{ "name": "hello", "delay": "1h", "sender": "ada", "command": ["./emails", "hello"], "timeout": "5s" }
+```
+
+pochta runs it for each email, with one person on its stdin:
+
+```json
+{
+  "first_name": "Sam",
+  "email": "sam@example.com",
+  "unsubscribe_url": "https://links.example.com/u/…",
+  "data": { "plan": "yearly" }
+}
+```
+
+`first_name` is empty when you sent none, and `data` is the trigger event's, `{}` without any. The program answers on
+its stdout with one JSON object, and exits with 0:
+
+```json
+{ "subject": "Welcome, Sam", "text": "Hi Sam, …", "html": "<!doctype html>…" }
+```
+
+Both go out as one email. Leave `html` out for one of text alone. It can be written in anything: React Email compiled
+to one executable, a Go binary, a script.
+
+- The config alone says what runs: `command` is the program and its arguments, run with no shell, and nothing in an
+  event changes them. One with a slash in its name is beside the config; one without is found on `PATH`. If it isn't
+  there, pochta doesn't start.
+- It runs in the config's folder, as pochta's user. Its environment is `PATH` alone: pochta's keys are not passed on.
+- It has 10 seconds, or `timeout`.
+- **An email goes out whole or not at all.** Nothing is sent, and nothing is recorded as sent, when the program fails,
+  takes too long, or answers with anything else: a part missing or empty, a field pochta doesn't know, a subject of
+  two lines, half an object, something after it, over 1 MiB.
+- It is then asked again after 1 minute, 2, 4, and so on up to an hour, for as long as `expire` lets the step be late.
+  Mend the program within that time and nobody misses the email. The log has each reason, with what the program wrote
+  on its stderr.
+
+So have it fail when something it needs is missing: that is how it says "don't send this".
 
 ### Measure what an email did
 

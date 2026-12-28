@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/meoyawn/pochta/internal/config"
+	"github.com/meoyawn/pochta/internal/program"
 	"github.com/meoyawn/pochta/internal/ses"
 	"github.com/meoyawn/pochta/internal/store"
 )
@@ -147,18 +148,15 @@ func (d *Drip) one(ctx context.Context, due store.Due, now time.Time) error {
 	if blocked, err := d.blockedBySES(ctx, due, claimed.Attempts, now); blocked || err != nil {
 		return err
 	}
-	fields := config.Fields{FirstName: due.FirstName, Email: due.Email, UnsubscribeURL: d.Base + claimed.Path}
-	if err := json.Unmarshal([]byte(due.EventData), &fields.Data); err != nil {
-		return d.Store.Fail(ctx, due.StepID, "event data: "+err.Error(), now)
+	email, err := d.write(ctx, step, due, d.Base+claimed.Path)
+	if errors.Is(err, program.ErrFailed) {
+		return d.unwritten(ctx, due.StepID, sequence, claimed.Attempts, now, err)
 	}
-	subject, body, err := d.Config.Render(step, fields)
 	if err != nil {
-		return d.Store.Fail(ctx, due.StepID, "render: "+err.Error(), now)
+		return d.Store.Fail(ctx, due.StepID, err.Error(), now)
 	}
-	id, err := d.Mailer.Send(ctx, ses.Email{
-		From: step.From.Address, ReplyTo: step.From.ReplyTo, To: due.Email, Subject: subject, Text: body,
-		Unsubscribe: fields.UnsubscribeURL, Date: now,
-	})
+	email.Date = now
+	id, err := d.Mailer.Send(ctx, email)
 	if errors.Is(err, ses.ErrTemporary) {
 		return d.retry(ctx, due.StepID, claimed.Attempts, now, err)
 	}
@@ -172,9 +170,58 @@ func (d *Drip) one(ctx context.Context, due store.Due, now time.Time) error {
 	}
 	d.Log.InfoContext(ctx, "sent", "step", label, "id", id)
 	return d.Store.Sent(ctx, due.StepID, store.Message{
-		Recipient: due.Email, Sender: step.From.Address.Address, Subject: subject, Label: label, ProviderID: id,
+		Recipient: due.Email, Sender: step.From.Address.Address, Subject: email.Subject, Label: label, ProviderID: id,
 		SentAt: now,
 	}, after)
+}
+
+// write makes a step's email, from its templates or by its program.
+func (d *Drip) write(ctx context.Context, step *config.Step, due store.Due, unsubscribe string) (ses.Email, error) {
+	email := ses.Email{
+		From: step.From.Address, ReplyTo: step.From.ReplyTo, To: due.Email, Unsubscribe: unsubscribe,
+	}
+	fields := config.Fields{FirstName: due.FirstName, Email: due.Email, UnsubscribeURL: unsubscribe}
+	if err := json.Unmarshal([]byte(due.EventData), &fields.Data); err != nil {
+		return email, fmt.Errorf("event data: %w", err)
+	}
+	if step.Program == nil {
+		var err error
+		if email.Subject, email.Text, err = d.Config.Render(step, fields); err != nil {
+			return email, fmt.Errorf("render: %w", err)
+		}
+		return email, nil
+	}
+	person := program.Person{
+		FirstName: due.FirstName, Email: due.Email, UnsubscribeURL: unsubscribe, Data: []byte(due.EventData),
+	}
+	if fields.Data == nil {
+		person.Data = []byte("{}")
+	}
+	written, err := step.Program.Write(ctx, person)
+	email.Subject, email.Text, email.HTML = written.Subject, written.Text, written.HTML
+	return email, err
+}
+
+// unwritten puts back a step whose program wrote no email. Nothing of it went out, so it is tried again for as long
+// as the step may still go out: a program mended by then loses nobody their email. When it is pochta that stopped the
+// program, the step is due again at once.
+func (d *Drip) unwritten(ctx context.Context, stepID int64, sequence *config.Sequence, attempts int, now time.Time,
+	cause error,
+) error {
+	if ctx.Err() != nil {
+		err := d.Store.Retry(context.WithoutCancel(ctx), stepID, now, now, "interrupted while it was written")
+		return errors.Join(ctx.Err(), err)
+	}
+	var waited time.Duration
+	for attempt := range attempts {
+		waited += wait(attempt + 1)
+	}
+	if waited > sequence.ExpireAfter {
+		d.Log.ErrorContext(ctx, "step given up", "step", stepID, "attempts", attempts, "error", cause)
+		return d.Store.Fail(ctx, stepID, cause.Error(), now)
+	}
+	d.Log.ErrorContext(ctx, "step will be tried again", "step", stepID, "attempts", attempts, "error", cause)
+	return d.Store.Retry(ctx, stepID, now.Add(wait(attempts)), now, cause.Error())
 }
 
 // blockedBySES reports whether SES's account-level suppression list holds the address, which SES would drop the
@@ -201,6 +248,14 @@ func (d *Drip) retry(ctx context.Context, stepID int64, attempts int, now time.T
 	if attempts >= mostTries {
 		return d.Store.Fail(ctx, stepID, cause.Error(), now)
 	}
-	wait := min(firstRetry<<(attempts-1), latestRetry)
-	return d.Store.Retry(ctx, stepID, now.Add(wait), now, cause.Error())
+	return d.Store.Retry(ctx, stepID, now.Add(wait(attempts)), now, cause.Error())
+}
+
+// wait is how long a step waits after so many attempts: twice as long each time, up to latestRetry.
+func wait(attempts int) time.Duration {
+	wait := firstRetry
+	for range attempts - 1 {
+		wait = min(wait+wait, latestRetry)
+	}
+	return wait
 }

@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -193,11 +194,23 @@ func serve(ctx context.Context, given *flags) error {
 	}).Handler()
 	log.InfoContext(ctx, "listening", "address", listener.Addr().String(), "version", version)
 	if manual == nil {
-		go func() { _ = dripper.Run(ctx) }()
-		// On its own, so nothing duckfunnel does holds an email back.
-		go reporter.Run(ctx)
+		defer work(ctx, dripper, reporter)()
 	}
 	return attend(ctx, handler, listener)
+}
+
+// work sends what is due and reports it until what it returns is called, which waits for the last pass: one that is
+// stopped while a program writes an email puts its step back, and the database must still be open.
+func work(ctx context.Context, dripper *drip.Drip, reporter *report.Reporter) func() {
+	working, stop := context.WithCancel(ctx)
+	var pass sync.WaitGroup
+	pass.Go(func() { _ = dripper.Run(working) })
+	// On its own, so nothing duckfunnel does holds an email back.
+	go reporter.Run(working)
+	return func() {
+		stop()
+		pass.Wait()
+	}
 }
 
 // newReporter has the store keep reports and makes what sends them, when the config names a duckfunnel.

@@ -11,12 +11,15 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/meoyawn/pochta/internal/program"
 )
 
 // DefaultExpire is how late a step may still go out when a sequence does not say.
@@ -88,11 +91,18 @@ type Step struct {
 	// Text is the plain-text body's template; TextFile names a file of it, beside the config.
 	Text     string `json:"text"`
 	TextFile string `json:"text_file"`
+	// Command is a program and its arguments that write the whole email, in place of a subject and a text. One with
+	// a slash in its name is beside the config; one without is found on PATH.
+	Command []string `json:"command"`
+	// Timeout is how long Command may take, as a Go duration. 10s when empty.
+	Timeout string `json:"timeout"`
 
 	After time.Duration      `json:"-"`
 	From  *Sender            `json:"-"`
 	Body  *template.Template `json:"-"`
 	Title *template.Template `json:"-"`
+	// Program is Command, or nil for a step of templates.
+	Program *program.Program `json:"-"`
 }
 
 // SES is where and how emails go out.
@@ -276,18 +286,54 @@ func (c *Config) checkStep(folder string, step *Step) error {
 	if step.From == nil {
 		return fmt.Errorf("no sender is named %q", step.Sender)
 	}
-	if strings.TrimSpace(step.Subject) == "" {
-		return errors.New("the subject is empty")
+	if len(step.Command) > 0 {
+		return step.checkCommand(folder)
 	}
-	if step.Title, err = parse("subject", step.Subject); err != nil {
+	if step.Timeout != "" {
+		return errors.New("timeout is for a command")
+	}
+	return step.checkTemplates(folder)
+}
+
+func (s *Step) checkCommand(folder string) error {
+	if s.Subject != "" || s.Text != "" || s.TextFile != "" {
+		return errors.New("a command writes the subject and the text: give it, or them")
+	}
+	run := &program.Program{Args: s.Command[1:], Timeout: program.DefaultTimeout}
+	var err error
+	if run.Folder, err = filepath.Abs(folder); err != nil {
 		return err
 	}
-	text := step.Text
-	if step.TextFile != "" {
+	name := s.Command[0]
+	if strings.Contains(name, "/") && !filepath.IsAbs(name) {
+		name = filepath.Join(run.Folder, name)
+	}
+	// A program that isn't there fails here, not when a person is due.
+	if run.Path, err = exec.LookPath(name); err != nil {
+		return fmt.Errorf("command: %w", err)
+	}
+	if s.Timeout != "" {
+		if run.Timeout, err = time.ParseDuration(s.Timeout); err != nil || run.Timeout <= 0 {
+			return fmt.Errorf("timeout %q is not a positive duration", s.Timeout)
+		}
+	}
+	s.Program = run
+	return nil
+}
+
+func (s *Step) checkTemplates(folder string) (err error) {
+	if strings.TrimSpace(s.Subject) == "" {
+		return errors.New("the subject is empty")
+	}
+	if s.Title, err = parse("subject", s.Subject); err != nil {
+		return err
+	}
+	text := s.Text
+	if s.TextFile != "" {
 		if text != "" {
 			return errors.New("give text or text_file, not both")
 		}
-		raw, err := os.ReadFile(filepath.Join(folder, step.TextFile))
+		raw, err := os.ReadFile(filepath.Join(folder, s.TextFile))
 		if err != nil {
 			return err
 		}
@@ -296,7 +342,7 @@ func (c *Config) checkStep(folder string, step *Step) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("the text is empty")
 	}
-	step.Body, err = parse("text", text)
+	s.Body, err = parse("text", text)
 	return err
 }
 

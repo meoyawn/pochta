@@ -9,8 +9,11 @@
   ever waits for that. They name the person by ID and carry no URL, so they never change how someone came.
 - One installation is one product. Everything about the product (senders, sequences, caps, pages'
   wording) comes from the config; nothing in the code names one.
+- HTML comes from a program of the product's (`internal/program`), never from a template here: pochta runs what the
+  config names, tells it one person as JSON, and takes back one whole email or nothing. No event may choose the
+  program or its arguments, and it is never given pochta's keys.
 - An email goes out at most once: a step is marked sending before SES is called, and a step that was
-  sending when the process stopped is never sent again.
+  sending when the process stopped is never sent again. Only one whose program was still writing goes back in line.
 - Bounces and complaints come from SES's account-level suppression list, read before every send.
 - Storage is SQLite alone, and the binary builds with `CGO_ENABLED=0`.
 - Tests are end to end, in `e2e`, against the real binary and a fake SES. Never write unit tests.

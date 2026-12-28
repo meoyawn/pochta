@@ -6,9 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -41,13 +44,14 @@ func New(ctx context.Context, region, configurationSet, endpoint string) (*Clien
 	return &Client{api: api, configurationSet: configurationSet}, nil
 }
 
-// Email is one plain-text email.
+// Email is one email: plain text, and HTML beside it when it has any.
 type Email struct {
 	From    *mail.Address
 	ReplyTo string
 	To      string
 	Subject string
 	Text    string
+	HTML    string
 	// Unsubscribe is the one-click unsubscribe URL (RFC 8058).
 	Unsubscribe string
 	Date        time.Time
@@ -109,8 +113,14 @@ func (c *Client) Suppressed(ctx context.Context, address string) (string, error)
 	return strings.ToLower(string(output.SuppressedDestination.Reason)), nil
 }
 
+const (
+	plainType = "text/plain; charset=utf-8"
+	htmlType  = "text/html; charset=utf-8"
+	encoding  = "quoted-printable"
+)
+
 // Compose writes an email as MIME: plain text in UTF-8, quoted-printable, with RFC 8058 one-click unsubscribe
-// headers.
+// headers. With HTML it is both, the plain text first: a mail app shows the last it can.
 func Compose(email Email) ([]byte, error) {
 	to, err := mail.ParseAddress(email.To)
 	if err != nil {
@@ -128,19 +138,48 @@ func Compose(email Email) ([]byte, error) {
 	header("Subject", mime.QEncoding.Encode("utf-8", email.Subject))
 	header("Date", email.Date.Format(time.RFC1123Z))
 	header("MIME-Version", "1.0")
-	header("Content-Type", "text/plain; charset=utf-8")
-	header("Content-Transfer-Encoding", "quoted-printable")
+	both := multipart.NewWriter(&message)
+	if email.HTML == "" {
+		header("Content-Type", plainType)
+		header("Content-Transfer-Encoding", encoding)
+	} else {
+		header("Content-Type", mime.FormatMediaType("multipart/alternative", map[string]string{
+			"boundary": both.Boundary(),
+		}))
+	}
 	if email.Unsubscribe != "" {
 		header("List-Unsubscribe", "<"+email.Unsubscribe+">")
 		header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
 	}
 	message.WriteString("\r\n")
-	body := quotedprintable.NewWriter(&message)
-	if _, err := body.Write([]byte(strings.ReplaceAll(email.Text, "\n", "\r\n"))); err != nil {
-		return nil, err
+	if email.HTML == "" {
+		if err := encode(&message, email.Text); err != nil {
+			return nil, err
+		}
+		return message.Bytes(), nil
 	}
-	if err := body.Close(); err != nil {
+	for _, part := range []struct{ kind, body string }{{plainType, email.Text}, {htmlType, email.HTML}} {
+		writer, err := both.CreatePart(textproto.MIMEHeader{
+			"Content-Type": {part.kind}, "Content-Transfer-Encoding": {encoding},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := encode(writer, part.body); err != nil {
+			return nil, err
+		}
+	}
+	if err := both.Close(); err != nil {
 		return nil, err
 	}
 	return message.Bytes(), nil
+}
+
+// encode writes a body quoted-printable, its lines ending as email's do.
+func encode(into io.Writer, text string) error {
+	body := quotedprintable.NewWriter(into)
+	if _, err := body.Write([]byte(strings.ReplaceAll(text, "\n", "\r\n"))); err != nil {
+		return err
+	}
+	return body.Close()
 }
