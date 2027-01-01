@@ -112,6 +112,17 @@ func checkPerson(person openapi.Person, event *store.Event) error {
 	return nil
 }
 
+// checkForget reads the address of whom to forget, which may be empty.
+func checkForget(given openapi.Forget) (string, error) {
+	if given.Id == "" || !printable(given.Id, idLength) {
+		return "", errors.New("id must be 1 to 200 printable characters")
+	}
+	if given.Email == nil {
+		return "", nil
+	}
+	return address(*given.Email)
+}
+
 func checkSuppression(scope, value, reason, note string, at time.Time) (store.Suppression, error) {
 	suppression := store.Suppression{Scope: scope, Reason: reason, Note: note, At: at}
 	switch scope {

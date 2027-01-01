@@ -109,3 +109,9 @@ CREATE TABLE IF NOT EXISTS contacts (
     source TEXT NOT NULL DEFAULT '',
     imported_at INTEGER NOT NULL
 ) STRICT;
+
+-- forgotten are people the product had erased, as the SHA-256 of their ID: an event of theirs that arrives late, such
+-- as one a backend was still retrying, brings nobody back.
+CREATE TABLE IF NOT EXISTS forgotten (
+    person_hash TEXT PRIMARY KEY
+) STRICT;

@@ -113,7 +113,8 @@ func (d *Drip) Pass(ctx context.Context) error {
 			return err
 		}
 		for _, step := range due {
-			if err := d.one(ctx, step, now); err != nil {
+			// Whoever was forgotten since their step was due has none any more.
+			if err := d.one(ctx, step, now); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return fmt.Errorf("step %d: %w", step.StepID, err)
 			}
 		}

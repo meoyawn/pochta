@@ -208,6 +208,13 @@ _, err := client.Send(ctx, pochta.Event{
 })
 ```
 
+When someone deletes their account, erase them. Nothing goes to them again, and an event of theirs still
+on its way changes nothing:
+
+```go
+err = client.Forget(ctx, pochta.Person{ID: user.ID, Email: user.Email})
+```
+
 With the admin key, `NewAdmin` reads and manages the rest:
 
 ```go
@@ -241,6 +248,7 @@ pochta suppressions --address sam@example.com   # what blocks an address
 pochta suppress sam@example.com --reason reply-no
 pochta suppress dead-domain.example --reason dns
 pochta unsuppress sam@example.com
+pochta forget usr_123 --address sam@example.com # erase someone who deleted their account
 ```
 
 ## Moving from another tool

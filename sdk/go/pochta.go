@@ -1,5 +1,5 @@
-// Package pochta calls a pochta server (its openapi.yaml): a [Client] sends a product's events, and an [Admin] reads
-// what was sent and manages suppressions. Import it by name, since formatters guess a package's name from its path's
+// Package pochta calls a pochta server (its openapi.yaml): a [Client] sends a product's events and forgets people, and an
+// [Admin] reads what was sent and manages suppressions. Import it by name, since formatters guess a package's name from its path's
 // last element:
 //
 //	import pochta "github.com/meoyawn/pochta/sdk/go"
@@ -58,7 +58,7 @@ type Event struct {
 
 // Result is what the event did.
 type Result struct {
-	// Duplicate means the server took an event of this ID before, and nothing changed.
+	// Duplicate means the server took an event of this ID before, or forgot its person, and nothing changed.
 	Duplicate bool
 	// Started and Exited are the sequences the person entered and left.
 	Started, Exited []string
@@ -97,6 +97,18 @@ func (c *Client) Send(ctx context.Context, event Event) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Duplicate: result.Duplicate, Started: result.Started, Exited: result.Exited}, nil
+}
+
+// Forget erases everything about a person who deleted their account: events, sequences, emails, links, suppressions of
+// their addresses, and anything imported about Email, which may be empty. Nothing is sent to them again, and an event
+// of theirs that arrives later changes nothing. It succeeds when the server knows nothing of them, so a caller retries
+// an error by asking again.
+func (c *Client) Forget(ctx context.Context, person Person) error {
+	wire := openapi.Forget{Id: person.ID}
+	if person.Email != "" {
+		wire.Email = &person.Email
+	}
+	return c.do(ctx, http.MethodPost, "/v1/forget", nil, wire, nil)
 }
 
 // Health is nil when the server answers and its database opens. It needs no key.

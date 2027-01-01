@@ -10,7 +10,7 @@ info:
 
 
     One installation is one product. Two keys, both from the environment: `POCHTA_EVENTS_KEY` may
-    only send events, `POCHTA_ADMIN_KEY` may do everything. Every address is compared in lower case.
+    only send events and forget people, `POCHTA_ADMIN_KEY` may do everything. Every address is compared in lower case.
 tags:
   - name: events
     description: What the product's backend calls, with either key.
@@ -42,6 +42,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventResult"
+        "400":
+          $ref: "#/components/responses/Refused"
+        "401":
+          $ref: "#/components/responses/Refused"
+  /v1/forget:
+    post:
+      operationId: forget
+      tags: [events]
+      summary: Erase a person who deleted their account
+      description: >-
+        Erases the person and everything kept about them and their addresses: events, sequences,
+        emails sent and scheduled, unsubscribe links, suppressions of the addresses, and imported
+        records. Nothing is sent to them, and an event of theirs that arrives later changes nothing.
+        Forgetting someone again, or someone pochta never heard of, changes nothing more. A
+        suppression of a whole domain stays.
+      security:
+        - key: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Forget"
+      responses:
+        "204":
+          description: They are gone, or were never here.
         "400":
           $ref: "#/components/responses/Refused"
         "401":
@@ -286,6 +312,23 @@ components:
           type: string
           maxLength: 100
           description: What a greeting calls them. Empty keeps the name an earlier event gave.
+    Forget:
+      type: object
+      description: Whom to erase.
+      required: [id]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The product's own ID of the person, which an event of theirs carried.
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: >-
+            Their address, which also finds what was imported about someone no event ever named. The
+            addresses pochta knows them by are erased without it.
     Event:
       type: object
       required: [id, type, person]
@@ -315,7 +358,7 @@ components:
       properties:
         duplicate:
           type: boolean
-          description: An event of this ID was taken before, and nothing changed.
+          description: An event of this ID was taken before, or its person was forgotten, and nothing changed.
         started:
           type: array
           items:

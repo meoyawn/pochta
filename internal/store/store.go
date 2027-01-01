@@ -153,13 +153,15 @@ type Recorded struct {
 	Started, Exited []string
 }
 
-// Record keeps an event once, ends the sequences it exits and starts those it triggers.
+// Record keeps an event once, ends the sequences it exits and starts those it triggers. An event of someone forgotten
+// changes nothing, as one it has already.
 func (s *Store) Record(ctx context.Context, event Event, plans []Plan) (Recorded, error) {
 	result := Recorded{Started: []string{}, Exited: []string{}}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		result = Recorded{Started: []string{}, Exited: []string{}}
 		var seen bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM events WHERE id = ?)", event.ID).
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE id = ?)
+			OR EXISTS (SELECT 1 FROM forgotten WHERE person_hash = ?)`, event.ID, personHash(event.PersonID)).
 			Scan(&seen); err != nil {
 			return err
 		}
@@ -384,7 +386,7 @@ func (s *Store) ClaimStep(ctx context.Context, claim Claim) (Claimed, error) {
 			FROM steps JOIN enrollments ON enrollments.id = steps.enrollment_id WHERE steps.id = ?`, claim.StepID).
 			Scan(&state, &enrollmentState, &enrollment, &attempts)
 		if err != nil {
-			return err
+			return unlessForgotten(err)
 		}
 		if state != stateScheduled || enrollmentState != stateActive {
 			result.Verdict = Gone
@@ -508,7 +510,7 @@ func (s *Store) Sent(ctx context.Context, stepID int64, message Message, next *N
 		var enrollment int64
 		if err := tx.QueryRowContext(ctx, `UPDATE steps SET state = 'sent', message_id = ?, updated_at = ?
 			WHERE id = ? RETURNING enrollment_id`, id, millis(message.SentAt), stepID).Scan(&enrollment); err != nil {
-			return err
+			return unlessForgotten(err)
 		}
 		if err := s.reportSent(ctx, tx, stepID); err != nil {
 			return err
@@ -540,7 +542,7 @@ func (s *Store) Fail(ctx context.Context, stepID int64, reason string, now time.
 		err := tx.QueryRowContext(ctx, `UPDATE steps SET state = 'failed', reason = ?, updated_at = ?
 			WHERE id = ? RETURNING enrollment_id`, reason, millis(now), stepID).Scan(&enrollment)
 		if err != nil {
-			return err
+			return unlessForgotten(err)
 		}
 		_, err = tx.ExecContext(ctx,
 			"UPDATE enrollments SET state = 'done', reason = ?, ended_at = ? WHERE id = ? AND state = 'active'",
@@ -556,7 +558,7 @@ func (s *Store) Skip(ctx context.Context, stepID int64, reason string, now time.
 		err := tx.QueryRowContext(ctx, `UPDATE steps SET state = 'skipped', reason = ?, updated_at = ?
 			WHERE id = ? RETURNING enrollment_id`, reason, millis(now), stepID).Scan(&enrollment)
 		if err != nil {
-			return err
+			return unlessForgotten(err)
 		}
 		_, err = tx.ExecContext(ctx,
 			"UPDATE enrollments SET state = 'stopped', reason = ?, ended_at = ? WHERE id = ? AND state = 'active'",

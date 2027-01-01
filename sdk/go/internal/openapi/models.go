@@ -22,6 +22,11 @@ type EventResult struct {
 	Started   []string `json:"started"`
 }
 
+type Forget struct {
+	Email *string `json:"email,omitempty"`
+	Id    string  `json:"id"`
+}
+
 type ImportResult struct {
 	Added int32 `json:"added"`
 	Read  int32 `json:"read"`

@@ -47,6 +47,7 @@ Anywhere, with POCHTA_URL and POCHTA_KEY (the admin key):
   pochta suppressions [--address ADDRESS] [--limit N]
   pochta suppress ADDRESS|DOMAIN --reason REASON [--note TEXT]
   pochta unsuppress ADDRESS|DOMAIN
+  pochta forget ID [--address ADDRESS]
   pochta import contacts|sends|suppressions|links FILE.jsonl
 `
 
@@ -97,7 +98,7 @@ func parse(command string, args []string) (*flags, error) {
 	set.StringVar(&given.base, "base", "", "public origin, such as https://links.example.com")
 	set.StringVar(&given.listen, "listen", "127.0.0.1:8792", "address to listen on")
 	set.StringVar(&given.recipient, "recipient", "", "only emails to this address")
-	set.StringVar(&given.address, "address", "", "only what blocks this address")
+	set.StringVar(&given.address, "address", "", "only what blocks this address, or whom to forget")
 	set.StringVar(&given.reason, "reason", "", "why: unsubscribe, reply-no, bounce...")
 	set.StringVar(&given.note, "note", "", "what to remember of it")
 	set.IntVar(&given.limit, "limit", 0, "how many")
@@ -346,6 +347,8 @@ func (r *remote) command(ctx context.Context, command string, given *flags, outp
 		}
 		query = url.Values{"scope": {string(scopeOf(given.rest[0]))}, "value": {given.rest[0]}}
 		return r.print(ctx, http.MethodDelete, "/v1/suppressions", query, "", nil, output)
+	case "forget":
+		return r.forget(ctx, given, output)
 	case "import":
 		if len(given.rest) != importArgs {
 			return errUsage
@@ -373,6 +376,21 @@ func (r *remote) suppress(ctx context.Context, given *flags, output io.Writer) e
 		return err
 	}
 	return r.print(ctx, http.MethodPost, "/v1/suppressions", nil, "application/json", body, output)
+}
+
+func (r *remote) forget(ctx context.Context, given *flags, output io.Writer) error {
+	if len(given.rest) != 1 {
+		return errUsage
+	}
+	input := openapi.Forget{Id: given.rest[0]}
+	if given.address != "" {
+		input.Email = &given.address
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	return r.print(ctx, http.MethodPost, "/v1/forget", nil, "application/json", body, output)
 }
 
 func scopeOf(value string) openapi.Scope {

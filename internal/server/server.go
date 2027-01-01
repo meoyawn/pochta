@@ -29,7 +29,7 @@ const (
 	mostLimit    = 1000
 )
 
-// Keys are the two secrets: Events may send events, Admin may do everything.
+// Keys are the two secrets: Events may send events and forget people, Admin may do everything.
 type Keys struct {
 	Events, Admin string
 }
@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("POST /v1/events", s.events)
+	mux.HandleFunc("POST /v1/forget", s.forget)
 	mux.HandleFunc("GET /v1/status", s.admin(s.status))
 	mux.HandleFunc("GET /v1/sends", s.admin(s.sends))
 	mux.HandleFunc("GET /v1/scheduled", s.admin(s.scheduled))
@@ -146,6 +147,28 @@ func (s *Server) events(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, http.StatusOK, openapi.EventResult{
 		Duplicate: recorded.Duplicate, Started: recorded.Started, Exited: recorded.Exited,
 	})
+}
+
+func (s *Server) forget(writer http.ResponseWriter, request *http.Request) {
+	if valid, _ := s.key(request); !valid {
+		refuse(writer, http.StatusUnauthorized, "a key is needed")
+		return
+	}
+	var given openapi.Forget
+	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, eventLimit)).Decode(&given); err != nil {
+		refuse(writer, http.StatusBadRequest, "the body does not say whom to forget: "+err.Error())
+		return
+	}
+	email, err := checkForget(given)
+	if err != nil {
+		refuse(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Store.Forget(request.Context(), given.Id, email); err != nil {
+		s.fail(writer, request, err)
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) plans() []store.Plan {
