@@ -1,6 +1,6 @@
-// Package pochta calls a pochta server (its openapi.yaml): a [Client] sends a product's events and forgets people, and an
-// [Admin] reads what was sent and manages suppressions. Import it by name, since formatters guess a package's name from its path's
-// last element:
+// Package pochta calls a pochta server (its openapi.yaml): a [Client] sends a product's events and forgets people, and
+// an [Admin] reads what was sent and manages suppressions. Import it by name, since formatters guess a package's name
+// from its path's last element:
 //
 //	import pochta "github.com/meoyawn/pochta/sdk/go"
 //
